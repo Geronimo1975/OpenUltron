@@ -138,7 +138,10 @@ def boot():
         cmd = line.strip()
         if cmd == "quit":
             break
-        app.s["widget"] = cmd == "show"
+        if cmd == "pilot":
+            app.pilot = "clicking 7"
+        else:
+            app.pilot, app.s["widget"] = "", cmd == "show"
     app.quit(app.icon, None)
 app._boot = boot
 app.run()
@@ -192,15 +195,20 @@ def test_orb_looks_right_and_can_be_dragged(tmp_path, capsys):
         tell("hide")
         time.sleep(1.5)
         hidden = _shot(tmp_path)
+        tell("pilot")
+        time.sleep(1.5)
+        pilot = _shot(tmp_path)
         tell("quit")
         assert orb.wait(20) == 0
     finally:
         orb.kill()
 
+    mid = shown.width // 2
     with capsys.disabled():  # the only way to see it: decode these from the log
         for name, img in (
             ("orb", shown.crop((260, 260, 440, 460))),
             ("menu", menu.crop((440, 340, 800, 600))),
+            ("pill", pilot.crop(top := (mid - 250, 0, mid + 250, 110))),
         ):
             buf = io.BytesIO()
             img.save(buf, "PNG")
@@ -214,6 +222,8 @@ def test_orb_looks_right_and_can_be_dragged(tmp_path, capsys):
     assert diff[30:66, 30:66].mean() > 60, "the orb is not on screen"
     corners = np.concatenate([diff[:6, :6], diff[:6, -6:]])
     assert corners.mean() < 12, "the corners around the orb are not see-through"
+    a, b = (np.asarray(i.crop(top), int) for i in (pilot, hidden))
+    assert (np.abs(a - b).sum(2) > 60).sum() > 2000, "Pilot's pill is not on screen"
 
 
 # -- Pilot's stop switches, login, the HUD window ------------------------------------
