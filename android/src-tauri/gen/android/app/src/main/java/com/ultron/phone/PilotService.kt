@@ -124,7 +124,13 @@ class PilotService : AccessibilityService() {
     }
 
     // -------------------------------------------------------------- reading
+    /** Mid-animation a screen can read as empty, and the AI then guesses: look again first. */
     private fun read(): Screen {
+        repeat(3) { readOnce().let { if (it.items.isNotEmpty()) return it }; SystemClock.sleep(700) }
+        return readOnce()
+    }
+
+    private fun readOnce(): Screen {
         check()
         val items = ArrayList<Item>()
         val out = StringBuilder()
