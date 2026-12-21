@@ -5,7 +5,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   Channel: class {},
   invoke: async (c: string, a: unknown) => {
     native.calls.push([c, a]);
-    if (native.fail) throw 'off';
+    if (native.fail) throw { message: 'off' }; // as Android's plugins do
     return { said: 'Alarm set.' };
   },
 }));

@@ -177,7 +177,7 @@ async function* native(command: string, args: object, signal: AbortSignal): Asyn
     for (;;) {
       signal.throwIfAborted();
       while (got.length) yield got.shift()!;
-      if (failed) throw new Error(String((failed as Error).message ?? failed));
+      if (failed) throw new Error(errorText(failed));
       if (over) return;
       await new Promise<void>((r) => (wake = r));
     }
@@ -236,9 +236,12 @@ export async function* answer(route: Route, messages: Msg[], image: string | nul
   }
 }
 
+/** An error's own words. Android's plugins reject with an object that isn't an Error: String() of it says nothing. */
+export const errorText = (e: unknown): string => String((e as Error)?.message ?? e);
+
 /** Why it didn't answer, in words that say what to do. */
 export function why(name: string, e: unknown): string {
-  const m = String((e as Error)?.message ?? e);
+  const m = errorText(e);
   if (/^40[13]$/.test(m) || (name === 'Google' && m === '400')) return `${name} didn’t accept the key. Copy it again, or make a new one. A brand-new key can take a minute to start working.`;
   if (/^4(00|29)$/.test(m) && /^(Claude|OpenAI)$/.test(name)) return `${name} refused. Check that you have enough credits there, then try again.`;
   if (m === '402') return `${name} says this key is out of credit.`;

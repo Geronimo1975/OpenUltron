@@ -133,7 +133,8 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
     private val prefs = activity.getSharedPreferences("gemma", Context.MODE_PRIVATE)
     private val downloads = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
     private val model get() = File(activity.getExternalFilesDir(null), "gemma.litertlm")
-    private val part get() = File(activity.getExternalFilesDir(null), "gemma.part")
+    /** Android may save it as gemma-1.part, after a restart for example: clear them all, or 2.5 GB stays behind. */
+    private fun clearParts() = activity.getExternalFilesDir(null)?.listFiles { f -> f.name.endsWith(".part") }?.forEach { it.delete() }
     private val lock = Any()
     private var engine: Engine? = null
     private var onGpu = false
@@ -226,12 +227,12 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun gemmaget(invoke: Invoke) {
         val dir = activity.getExternalFilesDir(null) ?: return invoke.reject("This phone has no storage for it")
-        if (dir.usableSpace < SIZE + 500_000_000) return invoke.reject("Gemma needs 3 GB of free space. Clear some and try again.")
         downloads.remove(prefs.getLong(ID, -1))
-        part.delete()
+        clearParts()
+        if (dir.usableSpace < SIZE + 500_000_000) return invoke.reject("Gemma needs 3 GB of free space. Clear some and try again.")
         val r = DownloadManager.Request(Uri.parse(MODEL_URL))
             .setTitle("Gemma for Ultron")
-            .setDestinationInExternalFilesDir(activity, null, part.name)
+            .setDestinationInExternalFilesDir(activity, null, "gemma.part")
             .setAllowedOverMetered(false) // 2.5 GB: not on mobile data
         prefs.edit().putLong(ID, downloads.enqueue(r)).remove(GPU_STRIKES).remove(FAILED).commit()
         invoke.resolve()
@@ -254,7 +255,11 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
                 if (!q.moveToFirst()) return@use if (prefs.getBoolean(FAILED, false)) "failed" else "none"
                 out.put("done", num(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR).toDouble() / SIZE)
                 when (num(DownloadManager.COLUMN_STATUS).toInt()) {
-                    DownloadManager.STATUS_SUCCESSFUL -> { check(); "checking" }
+                    DownloadManager.STATUS_SUCCESSFUL -> {
+                        val at = Uri.parse(q.getString(q.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI))).path!!
+                        check(File(at))
+                        "checking"
+                    }
                     DownloadManager.STATUS_FAILED -> "failed"
                     DownloadManager.STATUS_PAUSED -> "waiting"
                     else -> "loading"
@@ -265,7 +270,7 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     /** Only the exact file Google published is ever loaded. */
-    private fun check() {
+    private fun check(part: File) {
         checking = true
         work.execute {
             try {
@@ -292,7 +297,7 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
                 engine?.close()
                 engine = null
                 downloads.remove(prefs.getLong(ID, -1))
-                part.delete()
+                clearParts()
                 model.delete()
                 prefs.edit().clear().commit()
             }

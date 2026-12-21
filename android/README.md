@@ -9,8 +9,8 @@ The Ultron HUD on your phone. It runs in two modes and switches by itself:
   phone itself, and speaks with Android's voice. If one fails, the next one answers. Chats
   are kept on the phone and added to the PC's history the next time it links.
 
-Tested on an Android 14 emulator so far, not yet on a real phone. There is no APK to
-download yet: see Build.
+Tested on an Android 14 emulator so far, not yet on a real phone. Download the APK from
+[Releases](https://github.com/codeWithNitish01/OpenUltron/releases), or see Build.
 
 ## Set up without a PC
 

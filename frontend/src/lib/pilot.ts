@@ -1,6 +1,6 @@
 /** Pilot on the phone: PilotService.kt reads the screen and taps; this hands it the request and the AIs to ask. */
 import { invoke } from '@tauri-apps/api/core';
-import { pcKeys, routes } from './brain';
+import { errorText, pcKeys, routes } from './brain';
 import type { PhoneLink } from './phone';
 
 /** old: Android 10 or earlier. off: not allowed yet in Android's Accessibility settings. */
@@ -23,7 +23,7 @@ export async function fly(request: string, link: PhoneLink, signal: AbortSignal)
   try {
     return (await invoke<{ said: string }>('plugin:ultronpilot|fly', { request, routes: ways })).said;
   } catch (e) {
-    return String(e).includes('off') ? 'Pilot is switched off in Android’s Accessibility settings.' : 'Pilot couldn’t start. Check your AI key in Settings.';
+    return errorText(e) === 'off' ? 'Pilot is switched off in Android’s Accessibility settings.' : 'Pilot couldn’t start. Check your AI key in Settings.';
   } finally {
     signal.removeEventListener('abort', halt);
   }
