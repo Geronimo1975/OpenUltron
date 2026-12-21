@@ -2,7 +2,7 @@
 and always listening for "Ultron".
 
 Run:  .venv\\Scripts\\pythonw.exe -m ultron.ultron_desktop   (Windows)
-      .venv/bin/python -m ultron.ultron_desktop            (Linux)
+      .venv/bin/python -m ultron.ultron_desktop            (macOS, Linux)
 (the tray menu can also make it start at login).
 
 Privacy by design:
@@ -11,8 +11,8 @@ Privacy by design:
   after "Ultron" is sent, as text, to the Ultron server on 127.0.0.1.
 - After a reply Ultron listens for a follow-up for a few seconds only, so
   nearby conversation isn't transcribed and sent to the cloud.
-- "Private voice" in the tray speaks with the offline Windows voice (espeak-ng on
-  Linux), so reply text isn't sent to Microsoft's online neural voice either.
+- "Private voice" in the tray speaks with the offline Windows voice (the Mac's
+  own voice on macOS, espeak-ng on Linux), so reply text isn't sent to Microsoft's online neural voice either.
 - The mic pauses while the HUD page is listening (no double answers), and
   "Listening" in the tray turns it off completely.
 """
@@ -24,6 +24,7 @@ import ctypes
 import json
 import logging
 import os
+import plistlib
 import queue
 import re
 import shutil
@@ -51,14 +52,18 @@ HUD_PORT = 5173  # ensure_services moves API/HUD to free ports if other apps hol
 HUD = "http://localhost:5173/ultron"  # vite binds IPv6 localhost; 127.0.0.1 gives a network error
 SR = 16000
 CHUNK = 1280  # 80 ms, openWakeWord's frame size
+MAC_LAUNCHER = ROOT / "Start Ultron.command"
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 IS_WIN = sys.platform == "win32"
-AUTOSTART = (
-    Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+IS_MAC = sys.platform == "darwin"
+AUTOSTART = (  # macOS: a LaunchAgent; Linux: the freedesktop login-autostart entry
+    Path.home() / "Library" / "LaunchAgents" / "com.ultron.desktop.plist"
+    if IS_MAC
+    else Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     / "autostart"
     / "ultron.desktop"
-)  # Linux: the freedesktop login-autostart entry
+)
 
 log = logging.getLogger("ultron.desktop")
 
@@ -115,7 +120,10 @@ def load_env() -> None:
         "UV_NO_SYNC": "1",
     }.items():
         os.environ.setdefault(k, v)
-    os.environ["PATH"] += os.pathsep + r"C:\Program Files\eSpeak NG"
+    # A Mac app started at login gets a bare PATH, without Homebrew's node and npm tools.
+    os.environ["PATH"] += os.pathsep + (
+        "/opt/homebrew/bin:/usr/local/bin" if IS_MAC else r"C:\Program Files\eSpeak NG"
+    )
     try:
         for line in KEYS.read_text(encoding="utf-8-sig").splitlines():
             line = line.strip()
@@ -187,9 +195,11 @@ def _stt_language() -> str:
     return os.environ.get("ULTRON_STT_LANGUAGE", "").strip().lower() or "en"
 
 
-# Windows keeps its fixed venv paths; elsewhere the running interpreter is the venv's.
-_PY = [str(ROOT / ".venv" / "Scripts" / "python.exe")] if IS_WIN else [sys.executable]
-_ULTRON = [*_PY, "-m", "ultron.cli"]  # never ultron.exe: Smart App Control blocks it
+def _ultron_cmd() -> list[str]:
+    """Runs Ultron's CLI: never ultron.exe, which Smart App Control blocks (#46).
+    Windows keeps its fixed venv path; elsewhere the running interpreter is the venv's."""
+    exe = str(ROOT / ".venv" / "Scripts" / "python.exe") if IS_WIN else sys.executable
+    return [exe, "-m", "ultron.cli"]
 
 
 def _find_omniroute() -> Path | str | None:
@@ -235,7 +245,7 @@ def ensure_services() -> None:
         log.info("Starting Ultron server")
         _CHILDREN.append(
             subprocess.Popen(
-                [*_ULTRON, "serve", "--port", str(port)],
+                [*_ultron_cmd(), "serve", "--port", str(port)],
                 cwd=ROOT,
                 stdout=out,
                 stderr=out,
@@ -247,7 +257,7 @@ def ensure_services() -> None:
         _CHILDREN.append(
             subprocess.Popen(
                 [
-                    *_ULTRON,
+                    *_ultron_cmd(),
                     "gui",
                     "--no-browser",
                     "--no-server",
@@ -269,24 +279,43 @@ def ensure_services() -> None:
     log.warning("Services did not come up in time")
 
 
+def _listeners(port: int) -> set[int]:
+    """The processes listening on *port*."""
+    import psutil
+
+    if not IS_MAC:
+        conns = [(c.pid, c) for c in psutil.net_connections("tcp")]
+    else:  # macOS lets only root list every connection: ask our own processes
+        conns = []
+        for p in psutil.process_iter():
+            try:
+                conns += [(p.pid, c) for c in p.net_connections("tcp")]
+            except psutil.Error:
+                pass
+    return {
+        pid
+        for pid, c in conns
+        if pid and c.laddr and c.laddr.port == port and c.status == "LISTEN"
+    }
+
+
 def stop_server() -> None:
     """Stop Ultron's own server on its port (to load new code), whoever started it."""
     import psutil
 
     port = int(API.rsplit(":", 1)[1])
-    for c in psutil.net_connections("tcp"):
-        if c.laddr and c.laddr.port == port and c.status == "LISTEN" and c.pid:
-            try:
-                proc = psutil.Process(c.pid)
-                if "ultron.cli" in " ".join(proc.cmdline()):  # never another app's
-                    for parent in proc.parents():  # the venv launcher above it
-                        if "ultron.cli" in " ".join(parent.cmdline()):
-                            parent.terminate()
-                    for child in proc.children(recursive=True):  # e.g. a self-dev agent
-                        child.terminate()
-                    proc.terminate()
-            except psutil.Error:
-                pass
+    for pid in _listeners(port):
+        try:
+            proc = psutil.Process(pid)
+            if "ultron.cli" in " ".join(proc.cmdline()):  # never another app's
+                for parent in proc.parents():  # the venv launcher above it
+                    if "ultron.cli" in " ".join(parent.cmdline()):
+                        parent.terminate()
+                for child in proc.children(recursive=True):  # e.g. a self-dev agent
+                    child.terminate()
+                proc.terminate()
+        except psutil.Error:
+            pass
 
 
 def stop_services() -> None:
@@ -305,6 +334,16 @@ def set_autostart(on: bool) -> None:
     if not IS_WIN:
         if on:
             AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
+            if IS_MAC:
+                # Through Terminal, like a double-click: macOS then reuses the microphone
+                # permission it already has instead of asking for a nameless "python".
+                job = {
+                    "Label": AUTOSTART.stem,
+                    "ProgramArguments": ["/usr/bin/open", str(MAC_LAUNCHER)],
+                    "RunAtLoad": True,
+                }
+                AUTOSTART.write_bytes(plistlib.dumps(job))
+                return
             AUTOSTART.write_text(
                 "[Desktop Entry]\nType=Application\nName=Ultron\n"
                 f'Exec="{sys.executable}" -m ultron.ultron_desktop\n'
@@ -428,11 +467,12 @@ class Mouth:
     def _local(self, text: str, gen: int) -> None:
         if not IS_WIN:
             espeak = shutil.which("espeak-ng") or shutil.which("espeak")
-            if not espeak:
+            cmd = ["/usr/bin/say", "-f", "-"] if IS_MAC else [espeak]
+            if not cmd[0]:
                 log.warning("No offline voice: install espeak-ng")
                 return
             # text on stdin, so a reply starting with "-" is never read as a flag
-            p = subprocess.Popen([espeak], stdin=subprocess.PIPE)
+            p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
             p.stdin.write(text.encode())
             p.stdin.close()
             while p.poll() is None:
@@ -820,8 +860,21 @@ class Ears:
 # -- HUD window + floating widget ------------------------------------------------------------------
 
 
+_MAC_BROWSERS = ("Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium")
+
+
 def _find_browser() -> Path | None:
-    """Edge on Windows, else the first Chromium-family browser on PATH."""
+    """Edge on Windows, else the first Chromium-family browser installed."""
+    if IS_MAC:
+        return next(
+            (
+                p
+                for n in _MAC_BROWSERS
+                for root in (Path("/Applications"), Path.home() / "Applications")
+                if (p := root / f"{n}.app" / "Contents" / "MacOS" / n).is_file()
+            ),
+            None,
+        )
     return next(
         (
             p
@@ -854,7 +907,27 @@ def _find_browser() -> Path | None:
 
 
 EDGE = _find_browser()
-_HUD_PROC: list[subprocess.Popen] = []  # Linux: the HUD's own browser instance
+_HUD_PROC: list[subprocess.Popen] = []  # macOS, Linux: the HUD's own browser instance
+
+
+def _raise_mac_hud(pid: int) -> bool:
+    """Bring the HUD browser to the front; False if its window was closed (a Mac app
+    keeps running without one)."""
+    import AppKit
+    import Quartz
+
+    windows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID
+    )
+    if not any(
+        w["kCGWindowOwnerPID"] == pid
+        and w["kCGWindowLayer"] == 0
+        and w["kCGWindowBounds"]["Height"] > 100  # not a helper strip
+        for w in windows
+    ):
+        return False
+    app = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    return app is not None and app.activateWithOptions_(3)  # all windows, over others
 
 
 def _hud_window() -> int:
@@ -891,7 +964,8 @@ def open_hud() -> None:
         return
     # shortcut: Linux can't raise the open HUD (Wayland forbids it), so it just stays put.
     if _HUD_PROC and _HUD_PROC[0].poll() is None:
-        return
+        if not IS_MAC or _raise_mac_hud(_HUD_PROC[0].pid):
+            return
 
     def go():
         # Wait for Ultron's own HUD. Another app (e.g. a different vite site) may hold
@@ -911,9 +985,11 @@ def open_hud() -> None:
             args = [str(EDGE), f"--app={url}", "--window-size=1280,820"]
             if not IS_WIN:  # own profile = own process, so we can tell it is open
                 args.append(f"--user-data-dir={HOME_DIR / 'hud-browser'}")
-            _HUD_PROC[:] = [
-                subprocess.Popen(args, creationflags=NOWIN)  # nosemgrep
-            ]
+                args += ["--no-first-run", "--no-default-browser-check"]
+            proc = subprocess.Popen(args, creationflags=NOWIN)  # nosemgrep
+            # A copy started while the browser still runs hands over to it and exits.
+            if not _HUD_PROC or _HUD_PROC[0].poll() is not None:
+                _HUD_PROC[:] = [proc]
         else:
             webbrowser.open(url)
 
@@ -926,7 +1002,8 @@ _HUD_RECT: list[int] = []  # where the HUD window was before it floated
 def float_hud(on: bool) -> None:
     """Vision mode while Ultron works on the PC: shrink the HUD window to a small camera
     that stays on top of every app (drag it by its title bar), then put it back."""
-    if not IS_WIN:  # shortcut: Wayland can't pin or move another app's window
+    # shortcut: Wayland can't pin or move another app's window; macOS can't pin it on top
+    if not IS_WIN:
         return
     from ctypes import wintypes
 
@@ -1014,17 +1091,26 @@ class Widget:
         self.app = app
         self.root = tk.Tk()
         self.root.withdraw()
-        dpi = (
-            ctypes.windll.user32.GetDpiForSystem()
-            if IS_WIN
-            else self.root.winfo_fpixels("1i")
-        )
+        if IS_MAC:  # Tk works in points there; the system scales them for Retina
+            import AppKit
+
+            dpi = 96
+            self.KEY = "systemTransparent"
+            AppKit.NSApp.setActivationPolicy_(1)  # menu-bar app: no Dock icon
+        else:
+            dpi = (
+                ctypes.windll.user32.GetDpiForSystem()
+                if IS_WIN
+                else self.root.winfo_fpixels("1i")
+            )
         self.SIZE = round(96 * dpi / 96)  # same look at any display scale
         self.win = tk.Toplevel(self.root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True, "-alpha", 0.4)
         if IS_WIN:  # Tk has no see-through colour on X11
             self.win.attributes("-transparentcolor", self.KEY)
+        elif IS_MAC:
+            self.win.attributes("-transparent", True)
         self.win.configure(bg=self.KEY)
         self.LABEL_H = round(self.SIZE * 0.3)
         self.canvas = tk.Canvas(
@@ -1090,10 +1176,14 @@ class Widget:
             ("<ButtonPress-1>", self._down),
             ("<B1-Motion>", self._drag),
             ("<ButtonRelease-1>", self._up),
-            ("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root)),
+            ("<Button-3>", self._popup),
+            *([("<Button-2>", self._popup)] if IS_MAC else []),  # its right button
         ):
             self.canvas.bind(ev, fn)
         self._frame()
+
+    def _popup(self, e) -> None:
+        self.menu.tk_popup(e.x_root, e.y_root)
 
     def _pill_init(self, tk, sw: int) -> None:  # noqa: ANN001
         """Pilot mode's pill (drawn by pilot_pill): top centre, see-through to clicks."""
@@ -1165,6 +1255,8 @@ class Widget:
             return
         if IS_WIN:
             self._pill_frame()
+        elif IS_MAC:
+            self.app.sync_tray()
         state = self.app.state or "starting"
         visible = self.app.s.get("widget", True)
         if visible != self.shown:
@@ -1230,6 +1322,7 @@ class UltronApp:
         self.conversing = False
         self.state = ""
         self.icon = None
+        self.tray_look: tuple = ()  # macOS: what the tray icon shows now
         self.done = False
 
     def _image(self, rgb):
@@ -1246,8 +1339,21 @@ class UltronApp:
             return
         self.state = state
         report_state(state)
-        self.icon.icon = self._image(self.COLORS[state])
-        self.icon.title = self.TIPS[state]
+        if not IS_MAC:  # there the widget's loop does it (sync_tray)
+            self._paint_tray()
+
+    def _paint_tray(self) -> None:
+        self.icon.icon = self._image(self.COLORS[self.state or "starting"])
+        self.icon.title = self.TIPS[self.state or "starting"]
+
+    def sync_tray(self) -> None:
+        """macOS crashes an app that touches its menu bar from another thread, so the
+        tray icon follows the state from the widget's loop, on the main thread."""
+        look = (self.state, bool(self.pilot))
+        if self.icon is not None and look != self.tray_look:
+            self.tray_look = look
+            self._paint_tray()
+            self.icon.update_menu()
 
     def _events(self) -> None:
         """Speak reminders / morning brief and pause while the HUD listens."""
@@ -1376,7 +1482,8 @@ class UltronApp:
         self.mouth.stop()
         stop_services()
         self.done = True
-        icon.stop()
+        if not IS_MAC:  # there it would stop Tk's own loop before the widget closes
+            icon.stop()
 
     def _boot(self) -> None:
         self.set_state("starting")
@@ -1390,6 +1497,8 @@ class UltronApp:
     def run(self) -> None:
         import pystray
 
+        # macOS: Tk must create the app object before the tray icon asks for it.
+        widget = Widget(self) if IS_MAC else None
         self.icon = pystray.Icon(
             "ultron",
             self._image(self.COLORS["starting"]),
@@ -1397,6 +1506,11 @@ class UltronApp:
             self.menu(),
         )
         threading.Thread(target=self._boot, daemon=True, name="ultron-boot").start()
+        if widget:
+            self.icon.run_detached(setup=lambda _icon: None)
+            self.icon.visible = True  # here, on the main thread
+            widget.run()
+            return
         self.icon.run_detached()  # tray runs in the background; the widget needs the main thread
         Widget(self).run()
 
@@ -1424,7 +1538,7 @@ def watchdog() -> None:
         time.sleep(3)
 
 
-_LOCK: list = []  # Linux: the open lock file, held while the app runs
+_LOCK: list = []  # macOS, Linux: the open lock file, held while the app runs
 
 
 def already_running() -> bool:

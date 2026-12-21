@@ -145,7 +145,7 @@ Full write-up: [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md). Found a vulnera
 
 | | |
 |---|---|
-| OS | Windows 10/11 for Pilot and most PC control (opening apps by name also works on macOS and Linux). The desktop orb runs on Windows and Linux. The server, CLI and HUD also run on macOS. |
+| OS | Windows 10/11 for Pilot and most PC control (opening apps by name also works on macOS and Linux). The desktop orb, the server, CLI and HUD run on Windows, macOS and Linux. |
 | Python | 3.11 – 3.13 |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python package manager |
 | [Node.js](https://nodejs.org) 22+ | HUD frontend + OmniRoute |
@@ -296,6 +296,14 @@ default_model = "ultron-free"
 
 or double-click **`Start Ultron.cmd`**. This starts OmniRoute and the Ultron server hidden, shows the tray icon and floating orb, and opens the HUD. Right-click the orb or tray icon for options (mute mic, private offline voice, quit).
 
+**macOS (desktop app with the orb):**
+
+```bash
+uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser
+```
+
+Then double-click **`Start Ultron.command`**. The first time, macOS asks to let Terminal use the microphone: say yes, or Ultron can't hear you (you can change it later in System Settings > Privacy & Security > Microphone). The icon sits in the menu bar; right-click the orb for options. The HUD opens in Chrome, Edge, Brave or Chromium if one is installed, else in your default browser. Pilot and floating the HUD are Windows-only for now.
+
 **Linux (desktop app with the orb):**
 
 ```bash
@@ -387,7 +395,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Most wanted: **Pilot on macOS/Linux**, m
 - [ ] One-click Windows installer
 - [ ] Pilot on macOS and Linux
 - [x] Linux desktop orb
-- [ ] macOS desktop orb
+- [x] macOS desktop orb
 - [ ] Custom wake words from the settings drawer
 - [ ] More free providers in the default OmniRoute combo
 
