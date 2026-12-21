@@ -1,6 +1,6 @@
-"""What a person would try on a Mac, done for real on GitHub's Macs: talk to Ultron, look at
-the orb, drag it, press Esc twice, start at login. They take over the mouse, the screen and
-the login items, so they only run there."""
+"""What a person would try on a Mac, done for real on GitHub's Macs: talk to Ultron,
+look at the orb, drag it, press Esc twice, start at login. They take over the mouse, the
+screen and the login items, so they only run there."""
 
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def ears():
 
 
 def _hear(ears, tmp_path, text: str) -> list[str]:
-    """Say *text* with the Mac's own voice into Ultron's real wake word and speech-to-text."""
+    """Say *text* with the Mac's own voice into the real wake word and speech code."""
     wav = tmp_path / "said.wav"
     subprocess.run(
         ["/usr/bin/say", "-o", wav, f"--data-format=LEI16@{d.SR}", text], check=True
@@ -117,7 +117,7 @@ def test_opens_this_macs_audio_input():
         assert stream.read(d.CHUNK)[0].shape == (d.CHUNK, 1)
 
 
-# -- the orb -----------------------------------------------------------------------------
+# -- the orb ---------------------------------------------------------------------------
 
 _ORB = """
 import faulthandler, json, sys, threading, time
@@ -181,6 +181,7 @@ def test_orb_looks_right_and_can_be_dragged(tmp_path, capsys):
         for i in range(1, 11):
             mac._mouse(6, x + 20 * i, y + 10 * i)  # left button dragged
             time.sleep(0.03)
+        time.sleep(0.3)  # a hand rests before it lets go
         mac._mouse(2, x + 200, y + 100)
         dropped = _until(lambda: [o["dropped"] for o in out if "dropped" in o], 5)
         mac._click(x + 200, y + 100, False, True)
@@ -214,7 +215,7 @@ def test_orb_looks_right_and_can_be_dragged(tmp_path, capsys):
     assert corners.mean() < 12, "the corners around the orb are not see-through"
 
 
-# -- Pilot's stop switches, login, the HUD window --------------------------------------------
+# -- Pilot's stop switches, login, the HUD window ------------------------------------
 
 
 def test_esc_twice_stops_pilot_but_once_does_not():
