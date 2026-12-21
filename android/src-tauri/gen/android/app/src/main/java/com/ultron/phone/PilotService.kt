@@ -53,7 +53,7 @@ class PilotService : AccessibilityService() {
     @Volatile private var lastEvent = 0L
     @Volatile private var stopped = ""
     @Volatile private var http: HttpURLConnection? = null
-    private var running = false
+    @Volatile private var running = false
     private var volumeAt = 0L
     private var bar: LinearLayout? = null
     private val answers = SynchronousQueue<Boolean>()
@@ -64,6 +64,7 @@ class PilotService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) { lastEvent = SystemClock.uptimeMillis() }
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (BuildConfig.DEBUG) android.util.Log.d("UltronPilot", "KEY ${event.keyCode} ${event.action} running=$running")
         if (running && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && event.repeatCount == 0) {
             if (event.eventTime - volumeAt < 700) halt("You pressed Volume Down twice, so I stopped.")
             volumeAt = event.eventTime
@@ -97,6 +98,9 @@ class PilotService : AccessibilityService() {
         repeat(ROUNDS) {
             show("Looking", listOf("STOP"))
             val screen = read()
+            // Android hides some private screens (passwords, payments) from apps like this one.
+            if (screen.items.isEmpty() && screen.front != packageName) // read() already looked three times
+                return "I can't see this screen, Android keeps it private. Please do this part yourself."
             val reply = ask(routes, "Request: $request\n\nDone so far:\n${did.takeLast(12).joinToString("\n").ifEmpty { "(nothing yet)" }}\n\nScreen now:\n${screen.text}")
             if (BuildConfig.DEBUG) android.util.Log.d("UltronPilot", "SCREEN\n${screen.text}\nREPLY\n$reply") // never in a release: screens hold personal text
             var acted = false
