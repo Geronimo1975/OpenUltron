@@ -62,7 +62,7 @@ type Settings = {
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
   rate: number;
-  model: 'ultron-free' | 'qwen3.5:2b';
+  model: 'ultron-free' | 'mlx-community/Qwen2.5-7B-Instruct-4bit';
   replyStyle: 'short' | 'detailed';
   callMe: string;
   creator: string; // used only on this PC, never sent to the cloud model
@@ -81,7 +81,7 @@ const DEFAULTS: Settings = {
   browserVoice: '',
   kokoroVoice: 'bm_george',
   rate: 1.05,
-  model: 'ultron-free',
+  model: 'mlx-community/Qwen2.5-7B-Instruct-4bit',
   replyStyle: 'short',
   callMe: 'sir',
   creator: '',
@@ -92,7 +92,7 @@ const DEFAULTS: Settings = {
   orb: 'neural',
 };
 
-const LOCAL_MODEL = 'qwen3.5:2b';
+const LOCAL_MODEL = 'mlx-community/Qwen2.5-7B-Instruct-4bit';
 const ONSET_MS = 120;
 const MAX_UTTERANCE_MS = 20000;
 const IDLE_RECORDER_RESET_MS = 12000;
@@ -1809,7 +1809,7 @@ export function UltronPage() {
               Brain
               <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
                 <option value="ultron-free">Cloud first (fast, free, auto-fallback)</option>
-                <option value="qwen3.5:2b">Local only (private, slower)</option>
+                <option value="mlx-community/Qwen2.5-7B-Instruct-4bit">Local only (private, MLX)</option>
               </select>
             </label>
 
