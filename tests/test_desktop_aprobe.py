@@ -18,13 +18,13 @@ root = tk.Tk(); root.withdraw()
 print("TK", root.tk.call("info", "patchlevel"), Image.__version__ if hasattr(Image, "__version__") else "")
 fr = d.orb_frames("idle", 96)
 print("FRAMES", len(fr), fr[0].getpixel((48, 48)))
-back = tk.Toplevel(root); back.overrideredirect(True); back.configure(bg="#5070a0"); back.geometry("760x140+100+100"); back.attributes("-topmost", True)
-keep = []
+back = tk.Toplevel(root); back.overrideredirect(True); back.configure(bg="#5070a0"); back.geometry("760x140+100+100"); root.update()
+keep = []; wins = []
 def win(i, transp, bg):
     w = tk.Toplevel(root); w.overrideredirect(True)
     w.attributes("-topmost", True)
     if transp: w.attributes("-transparent", True)
-    w.configure(bg=bg); w.geometry(f"96x125+{110 + 120 * i}+107"); return w
+    w.configure(bg=bg); w.geometry(f"96x125+{110 + 120 * i}+107"); wins.append(w); return w
 def native(f):
     b = io.BytesIO(); f.save(b, "PNG"); return tk.PhotoImage(data=base64.b64encode(b.getvalue()), master=root)
 T = "systemTransparent"
@@ -50,10 +50,12 @@ def tick():
     global n
     n += 1
     for a in anim: a(n)
+    wins[1].attributes("-topmost", True, "-alpha", 0.9)
     if n == 50:
         subprocess.run(["/usr/sbin/screencapture", "-x", "-R", "100,100,760,140", sys.argv[1]])
         root.destroy(); return
     root.after(70, tick)
+for w in wins: w.lift()
 tick(); root.mainloop()
 """
 
