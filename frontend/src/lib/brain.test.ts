@@ -6,7 +6,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   invoke: async (c: string, a: Record<string, unknown>) => (native.calls.push([c, a]), native.reply(c, a)),
 }));
 
-import { answer, copyPcKeys, gemmaArgs, keyOwner, pcKeys, routes, sseText, tryKey, warmGemma, why, type Route } from './brain';
+import { answer, copyPcKeys, forgetPaidPcKeys, gemmaArgs, keyOwner, pcKeys, routes, sseText, tryKey, warmGemma, why, type Route } from './brain';
 import { loadLink } from './phone';
 
 const NV = `nvapi-${'a'.repeat(40)}`;
@@ -67,6 +67,38 @@ describe('the PC’s keys', () => {
     vi.stubGlobal('fetch', async () => new Response('', { status: 404 })); // an older PC
     await copyPcKeys('https://pc.tail1.ts.net', 'pair');
     expect(pcKeys().nvidia).toBe(NV);
+  });
+
+  it('keeps paid keys off the phone unless includePaid is requested, and forgets them when disabled', async () => {
+    const f = vi.fn(async (u: string) =>
+      new Response(
+        JSON.stringify({
+          nvidia: NV,
+          claude: CL,
+          other: { base: 'https://api.deepseek.com/v1', key: 'ds-1', model: 'm' },
+          paid_available: ['claude', 'other'],
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', f);
+
+    await copyPcKeys('https://pc.tail1.ts.net', 'pair');
+    expect(f).toHaveBeenCalledWith('https://pc.tail1.ts.net/v1/ultron/phone/keys', expect.anything());
+    expect(pcKeys().nvidia).toBe(NV);
+    expect(pcKeys().claude).toBeUndefined();
+    expect(pcKeys().other).toBeUndefined();
+    expect(pcKeys().paid_available).toEqual(['claude', 'other']);
+
+    await copyPcKeys('https://pc.tail1.ts.net', 'pair', true);
+    expect(f).toHaveBeenLastCalledWith('https://pc.tail1.ts.net/v1/ultron/phone/keys?paid=1', expect.anything());
+    expect(pcKeys().claude).toBe(CL);
+    expect(pcKeys().other?.key).toBe('ds-1');
+
+    forgetPaidPcKeys();
+    expect(pcKeys().nvidia).toBe(NV);
+    expect(pcKeys().claude).toBeUndefined();
+    expect(pcKeys().other).toBeUndefined();
+    expect(pcKeys().paid_available).toEqual(['claude', 'other']);
   });
 });
 

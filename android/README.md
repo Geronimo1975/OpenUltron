@@ -46,7 +46,8 @@ Tap the core to talk. **Unpair all phones** on the PC locks every phone out at o
   provider the PC uses) to that phone. Mail, Telegram and calendar secrets are never sent.
 - Unpairing stops the phone reaching the PC, but keys already copied stay on it: tap
   **Forget this PC and its AI keys** there, or make new keys if the phone is lost.
-- Keys stay on the phone, out of Android backups, and go only to their own AI service.
+- Keys are encrypted with the Android Keystore, stay out of Android backups, and go only to their own AI service.
+- Paid keys on the PC are not copied until you switch a paid AI on.
 - The app has no remote-control server of its own and cannot act on the phone.
 
 ## Build
