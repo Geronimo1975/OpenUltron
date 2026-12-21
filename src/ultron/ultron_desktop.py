@@ -1240,7 +1240,7 @@ class Widget:
         if IS_MAC:
             import AppKit
 
-            self.pill.title("Ultron Pilot")
+            self.mac_pill = _mac_view(self.pill, "Ultron Pilot", w, h)
             for win in AppKit.NSApp.windows():
                 if win.title() == "Ultron Pilot":
                     win.setIgnoresMouseEvents_(True)
@@ -1251,8 +1251,6 @@ class Widget:
         user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20)
 
     def _pill_frame(self) -> None:
-        from PIL import ImageTk
-
         from ultron import pilot_pill
 
         status, info = self.app.pilot, self.app.pilot_info
@@ -1271,8 +1269,11 @@ class Widget:
         self.pill_last = frame
         self.pill.attributes("-topmost", True)
         img = pilot_pill.render(status, info["step"], secs, self.tick, self.pill_k)
-        self.pill_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
-        self.pill_label.configure(image=self.pill_img)
+        self.pill_img = _photo(img)  # kept: Tk drops unreferenced images
+        if IS_MAC:
+            self.mac_pill.setImage_(self.pill_img)
+        else:
+            self.pill_label.configure(image=self.pill_img)
 
     def _down(self, e):
         self.press = [e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), False]
