@@ -47,6 +47,7 @@ def mac_dc(monkeypatch):
     "cmd+delete option+cmd+esc cmd+shift+backspace cmd+shift+d delete".split(),
 )
 def test_mac_shortcuts_that_close_or_delete_ask_first(mac_dc, combo):
+    assert all(mac_dc._risky_combo(k) for k in mac_dc._RISKY_KEYS)
     out = mac_dc.run("desktop_keys", {"keys": combo}, "")
     assert out["action"] == "keys" and "Say yes" in out["confirm"]
 

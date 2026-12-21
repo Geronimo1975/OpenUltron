@@ -142,6 +142,7 @@ _RISKY_KEYS = {
 _SUBMIT_KEYS = {"enter", "return", "ctrl+enter", "ctrl+return"}
 _MAC = sys.platform == "darwin"
 if _MAC:  # checked with Cmd read as Ctrl, so "cmd+w" and "ctrl+w" are one combo
+    _RISKY_KEYS.remove("win+l")  # locks Windows; here it is Cmd+L, the address bar
     _RISKY_KEYS |= {
         "ctrl+q",  # quit the app
         "ctrl+shift+q",  # log out
