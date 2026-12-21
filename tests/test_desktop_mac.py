@@ -79,6 +79,7 @@ def test_only_the_widget_loop_touches_the_menu_bar(as_mac, monkeypatch):
     monkeypatch.setattr(ultron_desktop, "report_state", lambda _s: None)
     app = ultron_desktop.UltronApp.__new__(ultron_desktop.UltronApp)
     app.state, app.pilot, app.tray_look, app.icon = "", "", (), _Icon()
+    app._image = lambda rgb: rgb  # the real one needs Pillow
     app.set_state("hearing")  # from the ears thread
     assert app.icon.title is None
     app.sync_tray()  # from the widget's loop
