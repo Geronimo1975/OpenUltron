@@ -1381,7 +1381,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (now - drawn < FRAME_MS) return;                              // 60 FPS is enough behind the Ultron window
   drawn = now;
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000)); last = now;   // never negative: the first frame can be older than `last`
   clock.t += dt; U.uTime.value = clock.t;
   update(dt);
   composer.render();
