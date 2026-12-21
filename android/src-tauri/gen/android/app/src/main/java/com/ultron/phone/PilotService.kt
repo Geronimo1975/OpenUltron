@@ -98,6 +98,7 @@ class PilotService : AccessibilityService() {
             show("Looking", listOf("STOP"))
             val screen = read()
             val reply = ask(routes, "Request: $request\n\nDone so far:\n${did.takeLast(12).joinToString("\n").ifEmpty { "(nothing yet)" }}\n\nScreen now:\n${screen.text}")
+            if (BuildConfig.DEBUG) android.util.Log.d("UltronPilot", "SCREEN\n${screen.text}\nREPLY\n$reply") // never in a release: screens hold personal text
             var acted = false
             for (line in reply.lines()) {
                 val step = PilotRules.parse(line) ?: continue

@@ -19,6 +19,8 @@ const link = { ...loadLink(), nvidia: NV, gemmaFirst: true };
 it('hands the request and only cloud AIs to the phone', async () => {
   expect(pilotRoutes(link, {}).every((r) => r.url.startsWith('https://') && r.key === NV)).toBe(true);
   expect(pilotRoutes(link, {}).length).toBeGreaterThan(0);
+  // A model that can find its way around a phone, not the light one that taps at random.
+  expect(JSON.parse(pilotRoutes(link, {})[0].body).model).toBe('nvidia/nemotron-3.5-super-vl-120b-a12b');
   expect(await fly('set an alarm', link, new AbortController().signal)).toBe('Alarm set.');
   expect(native.calls[0]).toMatchObject(['plugin:ultronpilot|fly', { request: 'set an alarm' }]);
 });
