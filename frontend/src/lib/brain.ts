@@ -274,5 +274,5 @@ export async function warmGemma(link: PhoneLink): Promise<void> {
 }
 export const gemmaGet = (): Promise<void> => invoke('plugin:ultronbrain|gemmaget');
 export const gemmaDelete = (): Promise<void> => invoke('plugin:ultronbrain|gemmadelete');
-export const openKeyPage = (page: Provider): Promise<void> => invoke('plugin:ultronbrain|open', { page });
+export const openKeyPage = (page: Provider | 'star'): Promise<void> => invoke('plugin:ultronbrain|open', { page });
 export const pasteKey = async (): Promise<string> => (await invoke<{ text?: string }>('plugin:ultronbrain|paste')).text ?? '';

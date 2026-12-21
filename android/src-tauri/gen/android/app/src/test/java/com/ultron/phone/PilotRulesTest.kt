@@ -1,0 +1,46 @@
+package com.ultron.phone
+
+import com.ultron.phone.PilotRules.Step
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PilotRulesTest {
+    @Test fun readsCommands() {
+        assertEquals(Step("open", null, "Clock"), PilotRules.parse("open \"Clock\""))
+        assertEquals(Step("click", 12), PilotRules.parse("`click #12`"))
+        assertEquals(Step("type", 3, "say \"hi\" #9"), PilotRules.parse("type #3 \"say \\\"hi\\\" #9\""))
+        assertEquals(Step("scroll", 4, "up"), PilotRules.parse("scroll up #4"))
+        assertEquals(Step("wait", null, "3000"), PilotRules.parse("wait 90000"))
+        for (junk in listOf("I will click #3", "click \"Send\"", "press power", "type \"x\"", "")) assertNull(junk, PilotRules.parse(junk))
+    }
+
+    @Test fun asksBeforeRiskyTaps() {
+        for (l in listOf("Send", "Buy now", "Delete chat", "Allow", "Pay ₹500", "भेजें")) assertTrue(l, PilotRules.risky(l, ""))
+        assertTrue(PilotRules.risky("", "")) // a button with no name at all
+        assertTrue(PilotRules.risky("Enviar", "com.chat:id/send_button"))
+        assertTrue(PilotRules.risky("", "com.chat:id/btnSend"))
+        for (l in listOf("Search", "Alarm", "Settings", "Sender name", "Next")) assertFalse(l, PilotRules.risky(l, ""))
+        assertTrue(PilotRules.enterIsSafe("Search settings", ""))
+        assertFalse(PilotRules.enterIsSafe("Message", "com.chat:id/entry"))
+    }
+
+    @Test fun staysOutOfMoneyAndPasswordApps() {
+        for (p in listOf("com.phonepe.app", "com.google.android.apps.nbu.paisa.user", "net.one97.paytm", "com.sbi.lotusintouch", "com.snapwork.hdfc",
+            "com.google.android.apps.authenticator2", "com.x8bit.bitwarden", "com.google.android.permissioncontroller", "com.samsung.android.spay"))
+            assertTrue(p, PilotRules.blocked(p))
+        assertTrue(PilotRules.blocked("com.some.app", "My Bank"))
+        for (p in listOf("com.android.settings", "com.google.android.deskclock", "com.whatsapp", "com.android.vending", "com.google.android.youtube"))
+            assertFalse(p, PilotRules.blocked(p))
+    }
+
+    @Test fun hidesCodesAndCards() {
+        assertEquals("Your code is [hidden]", PilotRules.redact("Your code is 482 913"))
+        assertEquals("Visa [hidden]", PilotRules.redact("Visa 4111 1111 1111 1111"))
+        assertEquals("Meeting at 10:30, room 204", PilotRules.redact("Meeting at 10:30, room 204"))
+        assertFalse(PilotRules.typable("4111111111111111"))
+        assertTrue(PilotRules.typable("I'll be there at 8"))
+    }
+}

@@ -18,6 +18,7 @@ import { LinkQr, PhoneLinkSettings, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
 import { answer, cloudNames, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, warmGemma, why } from '../lib/brain';
 import { hydrateVault } from '../lib/vault';
+import { fly, pilotState } from '../lib/pilot';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -295,6 +296,12 @@ export function UltronPage() {
   const [vision, setVision] = useState(false);
   // Pilot mode: Ultron drives the PC; the server owns it, so this only mirrors and switches it.
   const [pilot, setPilot] = useState('');
+  // On a phone, Pilot works in other apps (lib/pilot.ts). It asks for support at every switch-on.
+  const [flying, setFlying] = useState(false);
+  const flyingRef = useRef(flying);
+  flyingRef.current = flying;
+  const [pilotCard, setPilotCard] = useState<'old' | 'off' | 'ready' | null>(null);
+  const tapPilot = () => (flyingRef.current ? setFlying(false) : void pilotState().then(setPilotCard));
   const togglePilot = () =>
     fetch(`${hub()}/v1/ultron/pilot?on=${!pilot}`, { method: 'POST', headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
@@ -344,6 +351,11 @@ export function UltronPage() {
   }, []);
 
   const [phase, setPhase] = useState<Phase>('idle');
+  useEffect(() => {
+    if (!flying || phase !== 'idle') return;
+    const quiet = setTimeout(() => setFlying(false), 5 * 60_000);
+    return () => clearTimeout(quiet);
+  }, [flying, phase]);
   const [log, setLog] = useState<Line[]>([]);
   // Phone app: 'synced' = the PC answers (its brain, voice, history); else 'standalone'.
   const [link, setLinkState] = useState<'pc' | 'synced' | 'standalone'>(onPhone() ? 'standalone' : 'pc');
@@ -878,6 +890,21 @@ export function UltronPage() {
         abortRef.current = null;
         return resume();
       }
+      if (onPhone() && /^\W*(start |open |turn on )?pilot( mode)?( on)?\W*$/i.test(text)) {
+        if (!flyingRef.current) tapPilot();
+        abortRef.current = null;
+        return go('idle');
+      }
+      if (onPhone() && flyingRef.current) {
+        const said = await fly(text, loadLink(), abort.signal);
+        if (runId !== runIdRef.current) return;
+        say({ role: 'ultron', text: said });
+        go('speaking');
+        await playBrowser(said, runId);
+        if (runId !== runIdRef.current) return;
+        abortRef.current = null;
+        return resume();
+      }
       if (NEW_CHAT.test(text)) {
         historyRef.current = [];
         replyRef.current = '';
@@ -1308,8 +1335,8 @@ export function UltronPage() {
     window.addEventListener('offline', warm);
     return () => window.removeEventListener('offline', warm);
   }, [link, setup]);
-  useBack(onPhone() && (vision || !!sheet || showSettings || scan || !!setup), () =>
-    scan ? setScan(false) : setup === 'start' ? closeSetup() : setup ? setSetup('start') : showSettings ? setShowSettings(false) : sheet ? setSheet(null) : setVision(false),
+  useBack(onPhone() && (!!pilotCard || support || vision || !!sheet || showSettings || scan || !!setup), () =>
+    support ? closeSupport() : pilotCard ? setPilotCard(null) : scan ? setScan(false) : setup === 'start' ? closeSetup() : setup ? setSetup('start') : showSettings ? setShowSettings(false) : sheet ? setSheet(null) : setVision(false),
   );
 
   useEffect(() => {
@@ -1590,6 +1617,14 @@ export function UltronPage() {
           callMe={settings.callMe}
           look={look}
           vision={vision}
+          pilot={flying}
+          pilotCard={pilotCard}
+          onPilot={tapPilot}
+          onPilotCard={(next) => {
+            setPilotCard(null);
+            if (next === 'start') setFlying(true);
+            if (next === 'coffee') setSupport(true);
+          }}
           draft={draft}
           sheet={sheet}
           onSheet={setSheet}

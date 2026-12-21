@@ -48,7 +48,22 @@ Tap the core to talk. **Unpair all phones** on the PC locks every phone out at o
   **Forget this PC and its AI keys** there, or make new keys if the phone is lost.
 - Keys are encrypted with the Android Keystore, stay out of Android backups, and go only to their own AI service.
 - Paid keys on the PC are not copied until you switch a paid AI on.
-- The app has no remote-control server of its own and cannot act on the phone.
+- The app has no remote-control server of its own.
+
+## Pilot (Android 11 or newer)
+
+Tap the crosshair and say what to do: "open Clock and set an alarm for 7". Ultron reads the
+names of the buttons on the screen, asks your AI for the next step, and taps, types or scrolls.
+
+- Off until you allow **Ultron Pilot** in Android's Accessibility settings. It switches itself off
+  after 5 quiet minutes, and stops when the phone locks.
+- The words on the screen go to the AI you chose. Card numbers and one-time codes are hidden first.
+- It asks on its own bar before sending, buying, deleting, installing and similar taps. It never
+  types into password boxes, and refuses banking, payment, wallet and password apps.
+- **STOP** on the bar, or Volume Down twice, stops it.
+- It is a helper, not a promise: it can tap the wrong thing. Watch it work.
+
+It builds on [OpenPhoneUse](https://github.com/joungminsung/OpenPhoneUse) (MIT): see [CREDITS.md](CREDITS.md).
 
 ## Build
 

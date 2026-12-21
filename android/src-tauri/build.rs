@@ -1,5 +1,5 @@
 fn main() {
-    // Both plugins live in this app (Kotlin: VoicePlugin.kt, BrainPlugin.kt): declare
+    // The plugins live in this app (Kotlin: VoicePlugin.kt, BrainPlugin.kt, PilotPlugin.kt): declare
     // their commands so the HUD may call them (capabilities/default.json).
     let plugin = |commands: &'static [&'static str]| {
         tauri_build::InlinedPlugin::new()
@@ -24,7 +24,8 @@ fn main() {
                     "vaultget",
                     "vaultset",
                 ]),
-            ),
+            )
+            .plugin("ultronpilot", plugin(&["state", "allow", "fly", "halt"])),
     )
     .expect("tauri build");
 }
