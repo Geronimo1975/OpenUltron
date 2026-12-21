@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import collections
 import ctypes
+import io
 import json
 import logging
 import os
@@ -1068,6 +1069,35 @@ def widget_label_font(size: int) -> tuple[str, int, str]:
     return ("Segoe UI", -max(13, round(size * 0.16 * 96 / 72)), "bold")
 
 
+def _mac_view(window, title: str, w: int, h: int):  # noqa: ANN001, ANN201
+    """Tk draws no pictures in a see-through window on macOS, so the system's own image
+    view shows them, over the top *w* x *h* of Tk's window."""
+    import AppKit
+
+    window.title(title)  # never visible: these windows have no title bar
+    window.update_idletasks()
+    content = next(
+        n for n in AppKit.NSApp.windows() if n.title() == title
+    ).contentView()
+    y = 0 if content.isFlipped() else content.frame().size.height - h
+    view = AppKit.NSImageView.alloc().initWithFrame_(((0, y), (w, h)))
+    content.addSubview_(view)
+    return view
+
+
+def _photo(img):  # noqa: ANN001, ANN202
+    """A Pillow image as what the widget shows: Tk's picture, or a Mac's own."""
+    if not IS_MAC:
+        from PIL import ImageTk
+
+        return ImageTk.PhotoImage(img)
+    import AppKit
+
+    png = io.BytesIO()
+    img.save(png, "PNG")
+    return AppKit.NSImage.alloc().initWithData_(png.getvalue())
+
+
 class Widget:
     """Small always-on-top orb: dim when idle, bright while you talk to Ultron. Click = open Ultron, drag = move."""
 
@@ -1145,6 +1175,8 @@ class Widget:
             min(max(vy, y), vy + vh - self.SIZE),
         )
         self.win.geometry(f"{self.SIZE}x{self.SIZE + self.LABEL_H}+{x}+{y}")
+        if IS_MAC:
+            self.mac_orb = _mac_view(self.win, "Ultron Orb", self.SIZE, self.SIZE)
         self.frames: dict[str, list] = {}
         self.tick, self.press, self.shown = 0, None, None
         # Rendering all looks takes a few seconds, so do it off the UI thread.
@@ -1208,7 +1240,7 @@ class Widget:
         if IS_MAC:
             import AppKit
 
-            self.pill.title("Ultron Pilot")
+            self.mac_pill = _mac_view(self.pill, "Ultron Pilot", w, h)
             for win in AppKit.NSApp.windows():
                 if win.title() == "Ultron Pilot":
                     win.setIgnoresMouseEvents_(True)
@@ -1219,8 +1251,6 @@ class Widget:
         user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20)
 
     def _pill_frame(self) -> None:
-        from PIL import ImageTk
-
         from ultron import pilot_pill
 
         status, info = self.app.pilot, self.app.pilot_info
@@ -1239,8 +1269,11 @@ class Widget:
         self.pill_last = frame
         self.pill.attributes("-topmost", True)
         img = pilot_pill.render(status, info["step"], secs, self.tick, self.pill_k)
-        self.pill_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
-        self.pill_label.configure(image=self.pill_img)
+        self.pill_img = _photo(img)  # kept: Tk drops unreferenced images
+        if IS_MAC:
+            self.mac_pill.setImage_(self.pill_img)
+        else:
+            self.pill_label.configure(image=self.pill_img)
 
     def _down(self, e):
         self.press = [e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), False]
@@ -1275,21 +1308,22 @@ class Widget:
             self.shown = visible
         if visible:
             self.win.attributes("-topmost", True, "-alpha", self.ALPHA[state])
-            from PIL import ImageTk
-
             for st in (
                 state,
                 "idle",
             ):  # the idle look stands in until this state's frames are drawn
                 if st not in self.frames and st in self.pil:
-                    self.frames[st] = [ImageTk.PhotoImage(f) for f in self.pil[st]]
+                    self.frames[st] = [_photo(f) for f in self.pil[st]]
             frames = self.frames.get(state) or self.frames.get("idle")
             if frames:
                 self.tick += 1
                 i = (
                     self.tick if state in self.ACTIVE else self.tick // 2
                 )  # calm states turn slowly
-                self.canvas.itemconfigure(self.img, image=frames[i % len(frames)])
+                if IS_MAC:
+                    self.mac_orb.setImage_(frames[i % len(frames)])
+                else:
+                    self.canvas.itemconfigure(self.img, image=frames[i % len(frames)])
         self.root.after(70, self._frame)
 
     def run(self):
