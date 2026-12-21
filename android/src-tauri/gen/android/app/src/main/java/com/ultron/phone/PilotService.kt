@@ -95,6 +95,8 @@ class PilotService : AccessibilityService() {
 
     private fun drive(request: String, routes: List<PilotRoute>): String {
         val did = ArrayList<String>()
+        var last = ""
+        var same = 0
         repeat(ROUNDS) {
             show("Looking", listOf("STOP"))
             val screen = read()
@@ -109,6 +111,10 @@ class PilotService : AccessibilityService() {
                 check()
                 // Claimed right after acting: look at the result first.
                 if (step.cmd == "done") { if (acted) break else return step.text }
+                // The same step on the same screen, three times: it isn't working.
+                same = if (line.trim() + screen.text == last) same + 1 else 1
+                last = line.trim() + screen.text
+                if (same >= 3) return "I tried ${line.trim().take(40)} three times and nothing changed, so I stopped."
                 show(line.trim().take(60), listOf("STOP"))
                 val result = act(step, screen)
                 did.add("${line.trim().take(120)} -> $result")
