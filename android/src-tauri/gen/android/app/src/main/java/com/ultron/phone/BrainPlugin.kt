@@ -361,7 +361,6 @@ class BrainPlugin(private val activity: Activity) : Plugin(activity) {
                     invoke.resolve(out)
                 } catch (e: Exception) {
                     Log.w("Ultron", "Vault read", e)
-                    vaultPrefs.edit().clear().apply()
                     out.put("data", "")
                     invoke.resolve(out)
                 }

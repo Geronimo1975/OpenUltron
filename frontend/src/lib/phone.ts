@@ -14,7 +14,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { authHeaders, isTauri } from './api';
 import { copyPcKeys, type Paid, type Provider } from './brain';
 import { parseTailnetAddress } from './qr';
-import { getLinkSecrets, LINK_SECRET_KEYS, saveLinkSecrets, type LinkSecrets } from './vault';
+import { getLinkSecrets, LINK_SECRET_KEYS, saveLinkSecrets, useVault, type LinkSecrets } from './vault';
 
 export type PhoneLink = {
   address: string; // https://my-pc.tail1234.ts.net (from Settings on the PC)
@@ -57,7 +57,7 @@ export const onPhone = (): boolean => isTauri() && /Android/i.test(navigator.use
 export function loadLink(): PhoneLink {
   try {
     const raw = JSON.parse(localStorage.getItem(LINK) || '{}') as Partial<PhoneLink>;
-    return onPhone() ? { ...DEFAULTS, ...raw, ...getLinkSecrets() } : { ...DEFAULTS, ...raw };
+    return useVault() ? { ...DEFAULTS, ...raw, ...getLinkSecrets() } : { ...DEFAULTS, ...raw };
   } catch {
     return DEFAULTS;
   }
@@ -65,18 +65,18 @@ export function loadLink(): PhoneLink {
 
 export function saveLink(l: PhoneLink): void {
   const cleanAddress = l.address.trim().replace(/\/+$/, '');
-  if (onPhone()) {
-    const publicPart: Record<string, unknown> = { ...l, address: cleanAddress };
+  const full = { ...l, address: cleanAddress };
+  if (useVault()) {
+    const publicPart: Record<string, unknown> = { ...full };
     const secrets: LinkSecrets = {};
     for (const k of LINK_SECRET_KEYS) {
       if (l[k]) secrets[k] = l[k];
       delete publicPart[k];
     }
-    localStorage.setItem(LINK, JSON.stringify(publicPart));
-    void saveLinkSecrets(secrets);
+    void saveLinkSecrets(secrets, publicPart, full);
     return;
   }
-  localStorage.setItem(LINK, JSON.stringify({ ...l, address: cleanAddress }));
+  localStorage.setItem(LINK, JSON.stringify(full));
 }
 
 let synced = false;

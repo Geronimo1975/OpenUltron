@@ -35,9 +35,12 @@ export const onPhoneApp = (): boolean =>
   /Android/i.test(navigator.userAgent);
 
 let cache: { linkSecrets: LinkSecrets; pcKeys: VaultPcKeys } = { linkSecrets: {}, pcKeys: {} };
+let keystoreWritable = true;
 let secretsTouched = false;
 let pcKeysTouched = false;
 let writeChain: Promise<void> = Promise.resolve();
+
+export const useVault = (): boolean => onPhoneApp() && keystoreWritable;
 
 function hasAnyValue(o: Record<string, unknown>): boolean {
   return Object.values(o).some((v) => (Array.isArray(v) ? v.length > 0 : !!v));
@@ -46,10 +49,11 @@ function hasAnyValue(o: Record<string, unknown>): boolean {
 function persistVault(): Promise<void> {
   const empty = !hasAnyValue(cache.linkSecrets) && !hasAnyValue(cache.pcKeys);
   const data = empty ? '' : JSON.stringify(cache);
-  writeChain = writeChain
+  const next = writeChain
     .catch(() => undefined)
     .then(() => invoke('plugin:ultronbrain|vaultset', { data }).then(() => undefined));
-  return writeChain;
+  writeChain = next.catch(() => undefined);
+  return next;
 }
 
 function safeParse<T extends object>(raw: string | null): Partial<T> {
@@ -100,16 +104,21 @@ export async function hydrateVault(): Promise<void> {
   if (!pcKeysTouched) cache.pcKeys = { ...legacyPcKeys, ...(fromVault.pcKeys ?? {}) };
 
   if (hasLegacyLinkSecrets || hasLegacyPcKeys) {
-    if (typeof localStorage !== 'undefined') {
-      if (hasLegacyLinkSecrets) localStorage.setItem(LINK_STORAGE, JSON.stringify(legacyLinkRaw));
-      if (hasLegacyPcKeys) localStorage.removeItem(PC_KEYS_STORAGE);
+    try {
+      await persistVault();
+      if (typeof localStorage !== 'undefined') {
+        if (hasLegacyLinkSecrets) localStorage.setItem(LINK_STORAGE, JSON.stringify(legacyLinkRaw));
+        if (hasLegacyPcKeys) localStorage.removeItem(PC_KEYS_STORAGE);
+      }
+    } catch {
+      // Keystore write failed: keep the legacy plain entries in localStorage and fall back to it.
+      keystoreWritable = false;
     }
-    await persistVault();
   }
 }
 
 export function getLinkSecrets(): LinkSecrets {
-  if (onPhoneApp()) return { ...cache.linkSecrets };
+  if (useVault()) return { ...cache.linkSecrets };
   if (typeof localStorage === 'undefined') return {};
   const parsed = safeParse<Record<string, unknown>>(localStorage.getItem(LINK_STORAGE));
   const out: LinkSecrets = {};
@@ -120,58 +129,89 @@ export function getLinkSecrets(): LinkSecrets {
   return out;
 }
 
-export function saveLinkSecrets(secrets: LinkSecrets): Promise<void> {
-  if (!onPhoneApp()) return Promise.resolve();
+export async function saveLinkSecrets(
+  secrets: LinkSecrets,
+  publicPart?: Record<string, unknown>,
+  fullFallback?: Record<string, unknown>,
+): Promise<void> {
+  if (!useVault()) {
+    if (fullFallback && typeof localStorage !== 'undefined') localStorage.setItem(LINK_STORAGE, JSON.stringify(fullFallback));
+    return;
+  }
   secretsTouched = true;
   cache.linkSecrets = { ...secrets };
-  return persistVault();
+  if (publicPart && typeof localStorage !== 'undefined') {
+    const existing = safeParse<Record<string, unknown>>(localStorage.getItem(LINK_STORAGE));
+    const legacy: Record<string, unknown> = {};
+    for (const k of LINK_SECRET_KEYS) if (typeof existing[k] === 'string' && existing[k]) legacy[k] = existing[k];
+    // Preserve any unmigrated plaintext secrets in localStorage until persistVault() resolves.
+    localStorage.setItem(LINK_STORAGE, JSON.stringify({ ...publicPart, ...legacy }));
+  }
+  try {
+    await persistVault();
+    if (publicPart && typeof localStorage !== 'undefined') localStorage.setItem(LINK_STORAGE, JSON.stringify(publicPart));
+  } catch {
+    keystoreWritable = false;
+    if (fullFallback && typeof localStorage !== 'undefined') localStorage.setItem(LINK_STORAGE, JSON.stringify(fullFallback));
+  }
 }
 
 export function getPhonePairKey(): string {
-  if (onPhoneApp()) return cache.linkSecrets.key || '';
+  if (useVault()) return cache.linkSecrets.key || '';
   if (typeof localStorage === 'undefined') return '';
   return safeParse<{ key?: string }>(localStorage.getItem(LINK_STORAGE)).key || '';
 }
 
 export function readVaultPcKeys(): VaultPcKeys {
-  if (onPhoneApp()) return { ...cache.pcKeys };
+  if (useVault()) return { ...cache.pcKeys };
   if (typeof localStorage === 'undefined') return {};
   return safeParse<VaultPcKeys>(localStorage.getItem(PC_KEYS_STORAGE)) as VaultPcKeys;
 }
 
-export function writeVaultPcKeys(pc: VaultPcKeys): Promise<void> {
-  if (!onPhoneApp()) {
+export async function writeVaultPcKeys(pc: VaultPcKeys): Promise<void> {
+  if (!useVault()) {
     if (typeof localStorage !== 'undefined') localStorage.setItem(PC_KEYS_STORAGE, JSON.stringify(pc));
-    return Promise.resolve();
+    return;
   }
   pcKeysTouched = true;
   cache.pcKeys = { ...pc };
   try {
-    if (typeof localStorage !== 'undefined') localStorage.removeItem(PC_KEYS_STORAGE);
+    await persistVault();
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(PC_KEYS_STORAGE);
+    } catch {
+      /* ignore */
+    }
   } catch {
-    /* ignore */
+    keystoreWritable = false;
+    if (typeof localStorage !== 'undefined') localStorage.setItem(PC_KEYS_STORAGE, JSON.stringify(pc));
   }
-  return persistVault();
 }
 
-export function clearVaultPcKeys(): Promise<void> {
-  if (!onPhoneApp()) {
+export async function clearVaultPcKeys(): Promise<void> {
+  if (!useVault()) {
     if (typeof localStorage !== 'undefined') localStorage.removeItem(PC_KEYS_STORAGE);
-    return Promise.resolve();
+    return;
   }
   pcKeysTouched = true;
   cache.pcKeys = {};
   try {
-    if (typeof localStorage !== 'undefined') localStorage.removeItem(PC_KEYS_STORAGE);
+    await persistVault();
   } catch {
-    /* ignore */
+    keystoreWritable = false;
+  } finally {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(PC_KEYS_STORAGE);
+    } catch {
+      /* ignore */
+    }
   }
-  return persistVault();
 }
 
 /** Test helper: clear in-memory vault cache between unit tests. */
 export function resetVaultCache(): void {
   cache = { linkSecrets: {}, pcKeys: {} };
+  keystoreWritable = true;
   secretsTouched = false;
   pcKeysTouched = false;
   writeChain = Promise.resolve();

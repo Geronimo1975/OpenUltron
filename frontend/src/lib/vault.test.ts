@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const nativeVault = vi.hoisted(() => ({ stored: '' }));
+const nativeVault = vi.hoisted(() => ({ stored: '', failWrite: false }));
 vi.mock('@tauri-apps/api/core', () => ({
   Channel: class {
     onmessage = (_: unknown) => {};
   },
   invoke: async (cmd: string, args?: { data?: string }) => {
     if (cmd === 'plugin:ultronbrain|vaultget') return { data: nativeVault.stored };
-    if (cmd === 'plugin:ultronbrain|vaultset') nativeVault.stored = args?.data ?? '';
+    if (cmd === 'plugin:ultronbrain|vaultset') {
+      if (nativeVault.failWrite) throw new Error('KeyStoreException');
+      nativeVault.stored = args?.data ?? '';
+    }
     return undefined;
   },
 }));
@@ -15,13 +18,14 @@ vi.mock('@tauri-apps/api/core', () => ({
 import { authHeaders } from './api';
 import { copyPcKeys, pcKeys } from './brain';
 import { checkLink, loadLink, saveLink } from './phone';
-import { getPhonePairKey, hydrateVault, resetVaultCache } from './vault';
+import { getPhonePairKey, hydrateVault, resetVaultCache, useVault } from './vault';
 
 const NV = `nvapi-${'a'.repeat(40)}`;
 const CL = `sk-ant-api03-${'e'.repeat(40)}`;
 
 beforeEach(() => {
   nativeVault.stored = '';
+  nativeVault.failWrite = false;
   resetVaultCache();
   const kept = new Map<string, string>();
   vi.stubGlobal('localStorage', {
@@ -92,5 +96,46 @@ describe('Android Keystore vault', () => {
     expect(localStorage.getItem('ultron.phone.pckeys')).toBeNull();
     expect(pcKeys().nvidia).toBe(NV);
     expect(nativeVault.stored).toContain(NV);
+  });
+
+  it('keeps localStorage entries and falls back to localStorage if Keystore write fails during migration', async () => {
+    nativeVault.failWrite = true;
+    localStorage.setItem(
+      'ultron.phone',
+      JSON.stringify({ address: 'https://my-pc.tail1.ts.net', standalone: false, key: 'legacy-pair', nvidia: NV }),
+    );
+    localStorage.setItem('ultron.phone.pckeys', JSON.stringify({ openrouter: 'or-legacy' }));
+
+    await hydrateVault();
+
+    expect(useVault()).toBe(false);
+    expect(nativeVault.stored).toBe('');
+    expect(JSON.parse(localStorage.getItem('ultron.phone') || '{}')).toMatchObject({ key: 'legacy-pair', nvidia: NV });
+    expect(JSON.parse(localStorage.getItem('ultron.phone.pckeys') || '{}')).toEqual({ openrouter: 'or-legacy' });
+    expect(loadLink().key).toBe('legacy-pair');
+    expect(pcKeys().openrouter).toBe('or-legacy');
+    expect(authHeaders()['X-Ultron-Phone']).toBe('legacy-pair');
+
+    // Subsequent saves continue using localStorage instead of dropping keys.
+    saveLink({ ...loadLink(), claude: CL });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(JSON.parse(localStorage.getItem('ultron.phone') || '{}').claude).toBe(CL);
+    expect(loadLink().claude).toBe(CL);
+  });
+
+  it('falls back to localStorage when a fresh Keystore save or PC-key copy fails', async () => {
+    nativeVault.failWrite = true;
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ nvidia: NV })));
+
+    saveLink({ ...loadLink(), address: 'https://my-pc.tail1.ts.net', key: 'new-pair-123456', claude: CL });
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(useVault()).toBe(false);
+    expect(JSON.parse(localStorage.getItem('ultron.phone') || '{}')).toMatchObject({ key: 'new-pair-123456', claude: CL });
+    expect(loadLink().key).toBe('new-pair-123456');
+
+    await copyPcKeys('https://my-pc.tail1.ts.net', 'new-pair-123456');
+    expect(JSON.parse(localStorage.getItem('ultron.phone.pckeys') || '{}')).toEqual({ nvidia: NV });
+    expect(pcKeys().nvidia).toBe(NV);
   });
 });
