@@ -133,10 +133,12 @@ def test_orb_and_menu_bar_icon_start(tmp_path):
     import subprocess
 
     code = """
-import threading, time
+import faulthandler, time
+from types import SimpleNamespace
 from ultron import ultron_desktop as d
+faulthandler.dump_traceback_later(60, exit=True)  # a hang says where
 d.save_settings = d.report_state = lambda *_: None
-d.Mouth = lambda s: None
+d.Mouth = lambda s: SimpleNamespace(stop=lambda: None)
 d.list_mics = lambda: []
 app = d.UltronApp()
 app.ears = None
