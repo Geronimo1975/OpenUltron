@@ -1167,7 +1167,7 @@ class Widget:
                 log.exception("Orb rendering failed")
 
         threading.Thread(target=render, daemon=True, name="ultron-orb").start()
-        if IS_WIN:  # Pilot (and its pill) is Windows-only for now
+        if IS_WIN or IS_MAC:  # Pilot (and its pill) isn't on Linux yet
             self._pill_init(tk, sw)
         self.menu = tk.Menu(self.win, tearoff=0)
         self.menu.add_command(label="Open Ultron", command=open_hud)
@@ -1193,7 +1193,10 @@ class Widget:
         w, h = round(pilot_pill.W * self.pill_k), round(pilot_pill.H * self.pill_k)
         self.pill = tk.Toplevel(self.root)
         self.pill.overrideredirect(True)
-        self.pill.attributes("-topmost", True, "-transparentcolor", self.KEY)
+        see_through = (
+            ("-transparent", True) if IS_MAC else ("-transparentcolor", self.KEY)
+        )
+        self.pill.attributes("-topmost", True, *see_through)
         self.pill.configure(bg=self.KEY)
         self.pill_label = tk.Label(self.pill, bg=self.KEY, bd=0, highlightthickness=0)
         self.pill_label.pack()
@@ -1202,6 +1205,14 @@ class Widget:
         self.pill_shown = False
         self.pill_last: tuple = ()
         self.pill.update_idletasks()
+        if IS_MAC:
+            import AppKit
+
+            self.pill.title("Ultron Pilot")
+            for win in AppKit.NSApp.windows():
+                if win.title() == "Ultron Pilot":
+                    win.setIgnoresMouseEvents_(True)
+            return
         user32 = ctypes.windll.user32
         hwnd = user32.GetParent(self.pill.winfo_id())
         ex = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE: layered, click-through
@@ -1253,9 +1264,9 @@ class Widget:
         if self.app.done:
             self.root.destroy()
             return
-        if IS_WIN:
+        if IS_WIN or IS_MAC:
             self._pill_frame()
-        elif IS_MAC:
+        if IS_MAC:
             self.app.sync_tray()
         state = self.app.state or "starting"
         visible = self.app.s.get("widget", True)
