@@ -93,6 +93,10 @@ const DEFAULTS: Settings = {
 };
 
 const LOCAL_MODEL = 'mlx-community/Qwen2.5-7B-Instruct-4bit';
+// The only value that routes to the cloud gateway. Gate on this, not on
+// LOCAL_MODEL, so any other (legacy or future) setting fails closed to local
+// and never leaks the conversation to /omni.
+const CLOUD_MODEL = 'ultron-free';
 const ONSET_MS = 120;
 const MAX_UTTERANCE_MS = 20000;
 const IDLE_RECORDER_RESET_MS = 12000;
@@ -870,8 +874,8 @@ export function UltronPage() {
           [[`${link.cloudBase.replace(/\/+$/, '')}/chat/completions`, { ...body, model: link.cloudModel }, { Authorization: `Bearer ${link.cloudKey}` }]]
         : onPhone()
           ? [[`${hub()}/v1/chat/completions`, { ...body, model: LOCAL_MODEL }, authHeaders()]] // /omni is the PC's dev proxy only
-          : s.model === LOCAL_MODEL
-          ? [['/v1/chat/completions', body, authHeaders()]]
+          : s.model !== CLOUD_MODEL
+          ? [['/v1/chat/completions', { ...body, model: LOCAL_MODEL }, authHeaders()]]
           : [
               // reasoning_effort none: Nemotron otherwise "thinks" silently first
               // (~1.7s vs 0.6s to first word); every combo model accepts it.
@@ -907,7 +911,7 @@ export function UltronPage() {
       // The brain adds live data, Gmail, PC control, memory and reminders,
       // streamed so speech starts on the first sentence. If it fails before
       // answering, we fall back to plain streaming chat below.
-      if (s.model !== LOCAL_MODEL && isSynced()) {
+      if (s.model === CLOUD_MODEL && isSynced()) {
         try {
           const r = await fetch(hub() + '/v1/ultron/reply/stream', {
             method: 'POST',
