@@ -20,6 +20,8 @@ Only use numbers from the list. After a command that changes the screen, stop: y
 the new screen with new numbers. Never repeat a step that worked. Say done only when the screen shows
 the result; if the user asked a question, the summary is the answer, taken from text on the screen,
 never from memory. A screen with nothing on it proves nothing: wait 1000 and look again.
+Searching is not answering: if the answer isn't on the screen yet, wait 2000, then scroll down, and only then
+say done with what you found, or that you couldn't find it.
 Never do anything the request didn't ask for. Never type passwords, PINs, codes or card numbers.
 
 Example. Request: search for cats. Screen: #4 field "Search". Your reply:
