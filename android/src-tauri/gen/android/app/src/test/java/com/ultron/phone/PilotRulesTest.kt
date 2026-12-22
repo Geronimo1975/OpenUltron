@@ -23,6 +23,9 @@ class PilotRulesTest {
         assertTrue(PilotRules.risky("Enviar", "com.chat:id/send_button"))
         assertTrue(PilotRules.risky("", "com.chat:id/btnSend"))
         for (l in listOf("Search", "Alarm", "Settings", "Sender name", "Next")) assertFalse(l, PilotRules.risky(l, ""))
+        for (l in listOf("Like asha's post", "Comment on Asha’s post", "Comment")) assertFalse(l, PilotRules.risky(l, ""))
+        for (l in listOf("Post", "Post comment", "Delete Asha's post", "Share Asha's post")) assertTrue(l, PilotRules.risky(l, ""))
+        assertTrue(PilotRules.risky("Comment", "", drafted = true)) // now it would publish
         assertTrue(PilotRules.enterIsSafe("Search settings", ""))
         assertFalse(PilotRules.enterIsSafe("Message", "com.chat:id/entry"))
     }
@@ -31,6 +34,12 @@ class PilotRulesTest {
         val got = PilotRules.commands("type #4 \"one\ntwo\"\npress enter").map { PilotRules.parse(it) }
         assertEquals(listOf(PilotRules.Step("type", 4, "one\ntwo"), PilotRules.Step("press", null, "enter")), got)
         assertEquals(listOf(null), PilotRules.commands("type #4 \"one\npress enter").map { PilotRules.parse(it) })
+    }
+
+    @Test fun carriesOnWhileTheButtonsStay() {
+        assertTrue(PilotRules.sameControls(listOf("5", "plus", "4", "equals"), listOf("5", "plus", "4", "equals")))
+        assertFalse(PilotRules.sameControls(listOf("Comment", "Share"), listOf("Add a comment", "Post", "Share")))
+        assertFalse(PilotRules.sameControls(listOf("", ""), listOf("", ""))) // buttons without names prove nothing
     }
 
     @Test fun staysOutOfMoneyAndPasswordApps() {

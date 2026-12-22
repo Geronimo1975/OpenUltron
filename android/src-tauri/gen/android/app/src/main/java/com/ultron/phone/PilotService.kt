@@ -99,7 +99,7 @@ class PilotService : AccessibilityService() {
         var same = 0
         repeat(ROUNDS) {
             show("Looking", listOf("STOP"))
-            val screen = read()
+            var screen = read()
             // Android hides some private screens (passwords, payments) from apps like this one.
             if (screen.items.isEmpty() && screen.pkg != packageName) // read() already looked three times
                 return "I can't see this screen, Android keeps it private. Please do this part yourself."
@@ -120,7 +120,11 @@ class PilotService : AccessibilityService() {
                 did.add("${line.trim().take(120)} -> $result")
                 acted = true
                 settle()
-                if (step.cmd != "type" && step.cmd != "wait") break // new screen, new numbers
+                if (step.cmd == "type" || step.cmd == "wait") continue
+                // A keypad keeps its buttons, so the AI's next tap still means the same one. Else: new screen, new numbers.
+                val now = if (step.cmd == "click") read() else break
+                if (now.pkg != screen.pkg || !PilotRules.sameControls(screen.items.map { it.label }, now.items.map { it.label })) break
+                screen = now
             }
             if (!acted) return "I couldn't work out what to do next, so I stopped."
         }
@@ -220,9 +224,10 @@ class PilotService : AccessibilityService() {
                 val n = item!!.node
                 if (n.isPassword) return "that is a password box: only the user may touch it"
                 val label = own(n).ifEmpty { inside(n) } // as it reads now, not as it did before
-                if (!n.isEditable && PilotRules.risky(label, codeName(n)) && !yes("Tap \"${label.ifEmpty { "a button with no name" }}\" in ${appName(item.pkg)}?"))
+                val drafted = screen.items.any { it.node.isEditable && it.node.refresh() && !it.node.isShowingHintText && !it.node.text.isNullOrBlank() && !PilotRules.enterIsSafe(it.label, codeName(it.node)) }
+                if (!n.isEditable && PilotRules.risky(label, codeName(n), drafted) && !yes("Tap \"${label.ifEmpty { "a button with no name" }}\" in ${appName(item.pkg)}?"))
                     throw Stopped("Okay, I didn't do it.")
-                if (n.refresh() && (press(n) || tap(n))) "ok" else "the tap didn't work"
+                if (n.refresh() && (press(n) || tap(n))) "tapped \"${PilotRules.redact(label)}\"" else "the tap didn't work"
             }
             "type" -> {
                 val n = item!!.node

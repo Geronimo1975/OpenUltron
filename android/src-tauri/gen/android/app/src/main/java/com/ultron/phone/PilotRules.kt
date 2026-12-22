@@ -17,7 +17,8 @@ done "summary"               the request is finished, or can't be done: one shor
 
 Rules: first check the screen: if it already shows what was asked (the app is open, the setting is changed), answer done.
 Only use numbers from the list. After a command that changes the screen, stop: you then get
-the new screen with new numbers. Never repeat a step that worked. Say done only when the screen shows
+the new screen with new numbers. Several taps on buttons that stay (a calculator, a keypad): write them all at once, in order.
+Never repeat a step that worked. Say done only when the screen shows
 the result; if the user asked a question, the summary is the answer, taken from text on the screen,
 never from memory. A screen with nothing on it proves nothing: wait 1000 and look again.
 Searching is not answering: if the answer isn't on the screen yet, wait 2000, then scroll down, and only then
@@ -50,6 +51,9 @@ press enter"""
         return out
     }
 
+    /** After a tap: is this still the screen the AI planned on? Its text may change (a sum), its controls may not. */
+    fun sameControls(before: List<String>, after: List<String>): Boolean = before.any { it.isNotEmpty() } && before == after
+
     /** One command, or null for anything else (ignored). */
     fun parse(line: String): Step? {
         val m = LINE.find(line.trim().trim('`').trim()) ?: return null
@@ -76,9 +80,16 @@ press enter"""
         RegexOption.IGNORE_CASE,
     )
 
-    /** Must the user say yes first? label = the control's own words, never the AI's. No words at all: ask. */
-    fun risky(label: String, codeName: String): Boolean =
-        (label.isBlank() && codeName.isBlank()) || RISKY.containsMatchIn(label) || RISKY.containsMatchIn(words(codeName))
+    // "Like Asha's post", "Comment on Asha's post": the post is the photo, not the act of posting.
+    private val THEIR_POST = Regex("""\S+['’]s (post|update)\b""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Must the user say yes first? label = the control's own words, never the AI's. No words at all: ask.
+     * drafted: something is written on this screen, so "Comment" would publish it and not just open the box.
+     */
+    fun risky(label: String, codeName: String, drafted: Boolean = false): Boolean =
+        (label.isBlank() && codeName.isBlank()) || RISKY.containsMatchIn(label.replace(THEIR_POST, "")) || RISKY.containsMatchIn(words(codeName)) ||
+            (drafted && Regex("""\bcomment\b""", RegexOption.IGNORE_CASE).containsMatchIn("$label ${words(codeName)}"))
 
     /** Enter sends in a chat, but only searches in a search box. */
     fun enterIsSafe(label: String, codeName: String): Boolean =
