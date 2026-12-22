@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from types import SimpleNamespace as NS
 
@@ -71,6 +72,16 @@ def test_esc_ends_a_long_typing(monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="real keys and mouse: Windows")
+def test_typing_outside_pilot_is_never_cut(monkeypatch):
+    from ultron.server import desktop_control as dc
+
+    keys = _Keyboard()
+    monkeypatch.setattr(dc, "_user32", keys)
+    dc.type_text("hello")
+    assert keys.sent == 10
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="real keys and mouse: Windows")
 def test_no_click_or_key_after_esc(monkeypatch):
     from ultron.server import desktop_control as dc
 
@@ -98,6 +109,17 @@ def test_a_slow_ai_does_not_hold_up_the_stop():
         got.append(piece)
         stop.why = "You pressed Esc twice, so I stopped."
     assert got == ["say hi\n"] and time.time() - began < 2
+
+
+def test_esc_while_waiting_for_the_ai():
+    def silent():
+        time.sleep(5)
+        yield 'click "Buy"\n'
+
+    stop, began = NS(why=""), time.time()
+    threading.Timer(0.3, setattr, (stop, "why", "You pressed Esc twice.")).start()
+    assert list(pm._until_stopped(silent(), stop)) == []
+    assert 0.2 < time.time() - began < 2
 
 
 def test_ai_text_and_errors_pass_through():
