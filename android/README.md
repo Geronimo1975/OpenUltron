@@ -57,6 +57,17 @@ timer for 10 minutes", "pause", "next song", "volume 40", "turn on the flashligh
 "open Wi-Fi settings", "call 98765 43210" (you press call). "Play …" needs your music app or YouTube.
 Linked to your PC, the PC gets these; add "on my phone" to do them here.
 
+## Without your PC
+
+The phone looks things up itself, with any AI, Gemma too: "weather in Pune", "what's in the news", "search for …",
+"who won the match". It also keeps what you tell it: "remember that I park on level 3", "what do you remember",
+"forget where I park".
+
+- What you search for goes to DuckDuckGo (or Wikipedia), news topics to Google News, and the city to Open-Meteo.
+  Other questions go only to your AI.
+- What you asked it to remember stays on the phone and is given to your AI with each question. Passwords, codes
+  and card numbers are never kept.
+
 ## Pilot (Android 11 or newer)
 
 Tap the crosshair and say what to do: "open Clock and set an alarm for 7". Ultron reads the

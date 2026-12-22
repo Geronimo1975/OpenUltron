@@ -23,6 +23,11 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 @InvokeArg
@@ -34,12 +39,19 @@ class CommandArgs {
     var minute: Int = -1
 }
 
+@InvokeArg
+class LookupArgs {
+    var kind: String = ""
+    var query: String = ""
+}
+
 /**
  * The instant commands (frontend/src/lib/commands.ts), with what every app may do: no permission is
  * asked for. Media keys and volume are adapted from Vikas Kashyap's Ultron phone app (Player.kt).
  */
 @TauriPlugin
 class CommandPlugin(private val activity: Activity) : Plugin(activity) {
+    private val work = Executors.newSingleThreadExecutor()
     private val audio get() = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     @Command
@@ -51,6 +63,38 @@ class CommandPlugin(private val activity: Activity) : Plugin(activity) {
         if (said == null || sound == null || said == SILENT) return answer(said)
         // A music app may ignore the key, or none may be open: say what really happened.
         Handler(Looper.getMainLooper()).postDelayed({ answer(if (audio.isMusicActive == sound) said else if (sound) "Nothing started playing. Open your music app first." else "It's still playing. Please pause it in its app.") }, 1500)
+    }
+
+    /** A search page or news feed for frontend/src/lib/skills.ts. Only these two addresses, and no redirects: a web page can't send Ultron anywhere. */
+    @Command
+    fun lookup(invoke: Invoke) {
+        val a = invoke.parseArgs(LookupArgs::class.java)
+        val base = LOOKUPS[a.kind] ?: return invoke.reject("Unknown lookup")
+        val india = Locale.getDefault().country == "IN"
+        val where = if (a.kind == "news") (if (india) "&hl=en-IN&gl=IN&ceid=IN:en" else "&hl=en-US&gl=US&ceid=US:en") else ""
+        val url = if (a.kind == "news" && a.query.isBlank()) "https://news.google.com/rss?${where.drop(1)}" else base + Uri.encode(a.query.take(200)) + where
+        work.execute {
+            var c: HttpURLConnection? = null
+            try {
+                c = URL(url).openConnection() as HttpURLConnection
+                c.instanceFollowRedirects = false
+                c.connectTimeout = 6_000
+                c.readTimeout = 8_000
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36")
+                if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
+                val page = c.inputStream.reader().use { r ->
+                    val out = StringBuilder()
+                    val part = CharArray(8192)
+                    while (out.length < 400_000) { val n = r.read(part); if (n < 0) break; out.append(part, 0, n) }
+                    out.toString()
+                }
+                invoke.resolve(JSObject().apply { put("page", page) })
+            } catch (e: Exception) {
+                invoke.reject("lookup failed: ${e.message}")
+            } finally {
+                c?.disconnect()
+            }
+        }
     }
 
     /** What Ultron says, or null when this phone can't: the sentence then goes to the AI. */
@@ -139,6 +183,7 @@ class CommandPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     companion object {
+        private val LOOKUPS = mapOf("web" to "https://html.duckduckgo.com/html/?q=", "news" to "https://news.google.com/rss/search?q=")
         private const val SILENT = "Nothing is playing."
         private val PAGES = mapOf(
             "main" to Settings.ACTION_SETTINGS, "wifi" to Settings.ACTION_WIFI_SETTINGS, "bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,

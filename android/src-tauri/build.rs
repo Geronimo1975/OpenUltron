@@ -26,7 +26,7 @@ fn main() {
                 ]),
             )
             .plugin("ultronpilot", plugin(&["state", "allow", "fly", "halt"]))
-            .plugin("ultroncommand", plugin(&["run"])),
+            .plugin("ultroncommand", plugin(&["run", "lookup"])),
     )
     .expect("tauri build");
 }
