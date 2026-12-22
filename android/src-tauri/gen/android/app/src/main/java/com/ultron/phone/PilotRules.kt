@@ -30,10 +30,25 @@ press enter"""
 
     data class Step(val cmd: String, val id: Int? = null, val text: String = "")
 
-    private val LINE = Regex("""^(open|click|type|press|scroll|wait|done)\b\s*(.*)$""", RegexOption.IGNORE_CASE)
+    private val LINE = Regex("""^(open|click|type|press|scroll|wait|done)\b\s*(.*)$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val OPEN_TYPE = Regex("""^\s*type\b[^"]*"(?:[^"\\]|\\.)*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val QUOTED = Regex(""""((?:[^"\\]|\\.)*)"""")
     private val NUM = Regex("""#(\d{1,4})""")
     private val KEYS = setOf("back", "home", "enter", "notifications")
+
+    /** The AI's commands: one per line, but the text of a type command may run over several. */
+    fun commands(reply: String): List<String> {
+        val out = ArrayList<String>()
+        var held = ""
+        for (line in reply.lines()) {
+            held += line
+            if (OPEN_TYPE.matches(held)) { held += "\n"; continue }
+            out.add(held)
+            held = ""
+        }
+        if (held.isNotEmpty()) out.add(held)
+        return out
+    }
 
     /** One command, or null for anything else (ignored). */
     fun parse(line: String): Step? {

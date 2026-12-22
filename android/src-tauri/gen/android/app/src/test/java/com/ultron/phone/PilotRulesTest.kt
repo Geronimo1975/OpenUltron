@@ -27,6 +27,12 @@ class PilotRulesTest {
         assertFalse(PilotRules.enterIsSafe("Message", "com.chat:id/entry"))
     }
 
+    @Test fun typedTextMayRunOverSeveralLines() {
+        val got = PilotRules.commands("type #4 \"one\ntwo\"\npress enter").map { PilotRules.parse(it) }
+        assertEquals(listOf(PilotRules.Step("type", 4, "one\ntwo"), PilotRules.Step("press", null, "enter")), got)
+        assertEquals(listOf(null), PilotRules.commands("type #4 \"one\npress enter").map { PilotRules.parse(it) })
+    }
+
     @Test fun staysOutOfMoneyAndPasswordApps() {
         for (p in listOf("com.phonepe.app", "com.google.android.apps.nbu.paisa.user", "net.one97.paytm", "com.sbi.lotusintouch", "com.snapwork.hdfc",
             "com.google.android.apps.authenticator2", "com.x8bit.bitwarden", "com.google.android.permissioncontroller", "com.samsung.android.spay"))
