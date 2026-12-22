@@ -131,10 +131,24 @@ def test_offline_voice_on_linux(monkeypatch):
         def terminate(self):
             Speaking.stopped = True
 
+    class Done(Speaking):
+        def __init__(self, cmd, stdin):
+            self.stdin, self.polls = (
+                NS(write=lambda _b: None, close=lambda: None),
+                [0, None],
+            )
+
+        def poll(self):
+            return self.polls.pop()
+
     monkeypatch.setattr(d.shutil, "which", lambda n: f"/usr/bin/{n}")
     monkeypatch.setattr(d.subprocess, "Popen", Speaking)
     mouth._local("hello", 0)
     assert Speaking.stopped
+    monkeypatch.setattr(d.subprocess, "Popen", Done)
+    monkeypatch.setattr(d.time, "sleep", lambda _s: None)
+    mouth.gen = 0
+    mouth._local("hello", 0)  # speaks to the end
 
 
 @pytest.mark.parametrize("system", ["win", "mac"])
@@ -277,7 +291,9 @@ def test_run_starts_the_tray_and_the_orb_in_the_right_order(monkeypatch, system)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows draws it with Tk alone")
-def test_orb_and_pilot_pill_draw_on_windows(monkeypatch):
+@pytest.mark.parametrize("system", ["win", "linux"])
+def test_orb_and_pilot_pill_draw_with_tk(monkeypatch, system):
+    _on(monkeypatch, system)
     monkeypatch.setattr(d, "save_settings", lambda _s: None)
     app = NS(
         s={**d._DEFAULTS, "widget": True, "widget_pos": [40, 40]},
@@ -291,4 +307,17 @@ def test_orb_and_pilot_pill_draw_on_windows(monkeypatch):
     w.root.after(2500, lambda: setattr(app, "pilot", "clicking 7"))
     w.root.after(4000, lambda: setattr(app, "done", True))
     w.run()
-    assert w.frames["idle"] and w.pill_shown and w.pill_img is not None
+    assert w.frames["idle"]
+    if system == "win":  # no Pilot on Linux yet
+        assert w.pill_shown and w.pill_img is not None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="COM is Windows'")
+def test_the_voice_thread_starts_com_on_windows(monkeypatch):
+    class Stop(Exception):
+        pass
+
+    mouth = d.Mouth.__new__(d.Mouth)
+    mouth.ready = NS(get=lambda: (_ for _ in ()).throw(Stop))
+    with pytest.raises(Stop):
+        mouth._loop()
