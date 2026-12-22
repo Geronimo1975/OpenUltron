@@ -38,6 +38,9 @@ MOVED_PX = 40  # the user moving the mouse this far stops the run
 # Through OmniRoute. The default fast model is too weak to drive (it stacked extra
 # presses in tests); this one did 12+30 right every time in ~2 s. Free on NVIDIA.
 MODEL = os.environ.get("ULTRON_PILOT_MODEL", "nvidia/qwen/qwen4-35b-a3b")
+FIRST_S = 10  # no text from Pilot's model by then: use the brain's
+SLOW_S = 300  # and don't try the silent one again for this long
+_SLOW = {"until": 0.0}
 IDLE_S = 300  # Pilot switches itself off after 5 quiet minutes: stray audio can't drive
 _RUN = threading.Lock()  # one run at a time: two would fight over the mouse
 
@@ -225,23 +228,35 @@ def _stream(messages: list[dict[str, Any]]):  # -> Iterator[str]
     tries = [body]
     if not headers:  # OmniRoute: Pilot's own model first, the brain's if that fails
         body["reasoning_effort"] = "none"
-        tries.insert(0, {**body, "model": MODEL})
+        if time.time() > _SLOW["until"]:
+            tries.insert(0, {**body, "model": MODEL})
     for i, req in enumerate(tries):
+        last, began = i == len(tries) - 1, False
         try:
-            yield from _post(httpx, url, req, headers)
+            for piece in _post(httpx, url, req, headers, None if last else FIRST_S):
+                began = True
+                yield piece
             return
-        except httpx.HTTPStatusError:
-            if i == len(tries) - 1:
+        except (httpx.HTTPError, TimeoutError):
+            if last or began:  # never repeat a line it already wrote
                 raise
+            _SLOW["until"] = time.time() + SLOW_S
             logger.warning("Pilot model %s failed; using the brain's", req["model"])
 
 
-def _post(httpx, url: str, body: dict[str, Any], headers: dict[str, str]):  # noqa: ANN001
+def _post(  # noqa: ANN001
+    httpx, url: str, body: dict[str, Any], headers: dict[str, str], first: float | None
+):
+    """The reply's text as it streams; TimeoutError if none came in `first` seconds
+    (OmniRoute's keepalives hide a silent model from the read timeout)."""
+    began, waiting = time.time(), first is not None
     with httpx.stream(
         "POST", url, json=body, headers=headers, timeout=httpx.Timeout(60, read=20)
     ) as r:
         r.raise_for_status()  # before any text, so a fallback never repeats a line
         for line in r.iter_lines():
+            if waiting and time.time() - began > first:
+                raise TimeoutError(f"no text from {body['model']} in {first} s")
             if not line.startswith("data:") or line[5:].strip() == "[DONE]":
                 continue
             chunk = json.loads(line[5:])
@@ -251,6 +266,7 @@ def _post(httpx, url: str, body: dict[str, Any], headers: dict[str, str]):  # no
                 "content"
             )
             if delta:
+                waiting = False
                 yield delta
 
 
