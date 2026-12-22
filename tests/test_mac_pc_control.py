@@ -43,6 +43,29 @@ def test_clipboard_lock_brightness(ran):
     assert [c[0] for c in ran] == ["pbpaste", "pmset"]
 
 
+def test_play_pause_presses_the_macs_media_key(ran, monkeypatch):
+    posted = []
+
+    def media_event(kind, _at, flags, _time, _win, _ctx, subtype, data1, _data2):
+        return NS(CGEvent=lambda: (kind, flags, subtype, data1))
+
+    appkit = NS(
+        NSEvent=NS(
+            otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_=media_event
+        )
+    )
+    quartz = NS(kCGHIDEventTap=0, CGEventPost=lambda tap, ev: posted.append((tap, ev)))
+    monkeypatch.setitem(sys.modules, "AppKit", appkit)
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    at.run("media_control", {"action": "play_pause"}, "")
+    play = 16  # NX_KEYTYPE_PLAY
+    assert posted == [
+        (0, (14, 0xA00, 8, play << 16 | 0xA00)),  # key down
+        (0, (14, 0xB00, 8, play << 16 | 0xB00)),  # key up
+    ]
+    assert ran == []  # not through osascript
+
+
 @pytest.mark.parametrize("action", ["sleep", "restart", "shut down"])
 def test_power_still_asks_then_uses_the_mac_way(ran, action):
     ask = at.run("power", {"action": action}, "")
