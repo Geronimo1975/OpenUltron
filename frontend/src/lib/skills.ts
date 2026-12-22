@@ -39,7 +39,8 @@ export function memoryCommand(said: string): string | null {
     return items.length ? `That would delete ${items.length === 1 ? 'the one thing' : `all ${items.length} things`} I remember. To do it, say: delete all my memories.` : 'There is nothing to forget.';
   m = text.match(/^forget (?:that |about |what i said about )?(.{3,100})$/i);
   if (m && !/^(?:it|this|that)$/i.test(m[1])) {
-    const want = words(m[1]);
+    const want = words(m[1]).filter((w) => !/^(?:where|when|what|who|how|i|my|the|a|an|is|are|was|that|about|of|for)$/.test(w));
+    if (!want.length) return null;
     const hits = items.filter((x) => want.every((w) => words(x).includes(w)));
     if (!hits.length) return null;
     if (hits.length > 1) return `I remember ${hits.length} things like that: ${hits.join('; ')}. Which one?`;

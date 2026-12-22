@@ -23,6 +23,8 @@ it('remembers, lists and forgets what you ask', () => {
   expect(memoryCommand('Ultron, remember that my sister is called Asha.')).toBe('I’ll remember: my sister is called Asha.');
   memoryCommand('remember I park on level 3');
   expect(memoryNote()).toContain('my sister is called Asha; I park on level 3');
+  expect(memoryCommand('forget where I park')).toBe('Forgotten: I park on level 3.');
+  memoryCommand('remember I park on level 3');
   expect(memoryCommand('forget about my sister')).toBe('Forgotten: my sister is called Asha.');
   expect(memoryNote()).not.toContain('Asha');
 });

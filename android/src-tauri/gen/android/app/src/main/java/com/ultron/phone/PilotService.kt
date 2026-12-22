@@ -162,7 +162,7 @@ class PilotService : AccessibilityService() {
             walk(root, pkg, items, out, seen)
         }
         if (out.isEmpty()) out.append("(this screen shows me no buttons or text)")
-        return Screen(front, out.toString().take(9000), items)
+        return Screen(front, PilotRules.listed(out.toString()).take(9000), items)
     }
 
     private fun walk(n: AccessibilityNodeInfo, pkg: String, items: MutableList<Item>, out: StringBuilder, seen: MutableSet<String>) {

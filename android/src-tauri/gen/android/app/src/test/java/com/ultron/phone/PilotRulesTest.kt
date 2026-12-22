@@ -48,6 +48,11 @@ class PilotRulesTest {
         assertEquals(6, PilotRules.pick(keys, 7, "Share").first)
     }
 
+    @Test fun namedButtonsHaveNoNumberToGuess() {
+        assertEquals("App: X\n#1 scroll area \"Feed\"\nbutton \"Like\"\n#3 button \"Share\"\n#4 button \"Share\"\n#5 button \"\"\n#6 field \"Comment\"\nswitch \"Wi-Fi\" on",
+            PilotRules.listed("App: X\n#1 scroll area \"Feed\"\n#2 button \"Like\"\n#3 button \"Share\"\n#4 button \"Share\"\n#5 button \"\"\n#6 field \"Comment\"\n#7 switch \"Wi-Fi\" on"))
+    }
+
     @Test fun carriesOnWhileTheButtonsStay() {
         assertTrue(PilotRules.sameControls(listOf("5", "plus", "4", "equals"), listOf("5", "plus", "4", "equals")))
         assertFalse(PilotRules.sameControls(listOf("Comment", "Share"), listOf("Add a comment", "Post", "Share")))
