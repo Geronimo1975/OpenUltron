@@ -5,11 +5,14 @@ import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.provider.Settings
@@ -43,7 +46,11 @@ class CommandPlugin(private val activity: Activity) : Plugin(activity) {
     fun run(invoke: Invoke) {
         val a = invoke.parseArgs(CommandArgs::class.java)
         val said = try { act(a) } catch (_: ActivityNotFoundException) { null } catch (_: SecurityException) { "Your phone didn't allow that." }
-        invoke.resolve(JSObject().apply { if (said != null) put("said", said) })
+        val answer = { text: String? -> invoke.resolve(JSObject().apply { if (text != null) put("said", text) }) }
+        val sound = when (a.action) { "play", "next", "previous" -> true; "pause" -> false; else -> null }
+        if (said == null || sound == null || said == SILENT) return answer(said)
+        // A music app may ignore the key, or none may be open: say what really happened.
+        Handler(Looper.getMainLooper()).postDelayed({ answer(if (audio.isMusicActive == sound) said else if (sound) "Nothing started playing. Open your music app first." else "It's still playing. Please pause it in its app.") }, 1500)
     }
 
     /** What Ultron says, or null when this phone can't: the sentence then goes to the AI. */
@@ -59,7 +66,7 @@ class CommandPlugin(private val activity: Activity) : Plugin(activity) {
             go(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, a.number).putExtra(AlarmClock.EXTRA_SKIP_UI, true))
             "Timer started: ${span(a.number)}."
         }
-        "pause" -> if (!audio.isMusicActive) "Nothing is playing." else { key(KeyEvent.KEYCODE_MEDIA_PAUSE); "Paused." }
+        "pause" -> if (!audio.isMusicActive) SILENT else { key(KeyEvent.KEYCODE_MEDIA_PAUSE); "Paused." }
         "play" -> { key(KeyEvent.KEYCODE_MEDIA_PLAY); "Playing." }
         "next" -> { key(KeyEvent.KEYCODE_MEDIA_NEXT); "Next one." }
         "previous" -> { key(KeyEvent.KEYCODE_MEDIA_PREVIOUS); "The one before." }
@@ -121,8 +128,10 @@ class CommandPlugin(private val activity: Activity) : Plugin(activity) {
         if (what.isBlank()) return null
         val ask = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).putExtra(SearchManager.QUERY, what).putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
         return try {
+            // With several music apps and no favourite, Android asks which one.
+            val asks = activity.packageManager.resolveActivity(ask, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == "android"
             go(ask)
-            "Playing $what."
+            if (asks) "Pick the app that should play $what." else "Playing $what."
         } catch (_: ActivityNotFoundException) {
             go(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(what)}")))
             "Here is $what on YouTube."
@@ -130,6 +139,7 @@ class CommandPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     companion object {
+        private const val SILENT = "Nothing is playing."
         private val PAGES = mapOf(
             "main" to Settings.ACTION_SETTINGS, "wifi" to Settings.ACTION_WIFI_SETTINGS, "bluetooth" to Settings.ACTION_BLUETOOTH_SETTINGS,
             "display" to Settings.ACTION_DISPLAY_SETTINGS, "sound" to Settings.ACTION_SOUND_SETTINGS, "battery" to Intent.ACTION_POWER_USAGE_SUMMARY,
