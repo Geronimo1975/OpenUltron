@@ -62,7 +62,7 @@ export function PhoneHud(p: {
   const chatRef = useRef<HTMLDivElement>(null);
   const [talked, setTalked] = useState(false); // since opening: old history isn't a headline
   useEffect(() => {
-    if (phase === 'thinking') setTalked(true);
+    if (phase === 'thinking' || phase === 'speaking') setTalked(true); // an instant answer never thinks
   }, [phase]);
   useEffect(() => {
     if (p.sheet === 'chat') chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight });

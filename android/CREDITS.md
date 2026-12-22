@@ -26,3 +26,6 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+The instant commands (`CommandPlugin.kt`, `frontend/src/lib/commands.ts`) are adapted from
+[Vikas Kashyap](https://github.com/vikas-kashyap97)'s Ultron phone app, contributed in #83.

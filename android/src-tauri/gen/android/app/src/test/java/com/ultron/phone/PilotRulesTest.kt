@@ -14,7 +14,7 @@ class PilotRulesTest {
         assertEquals(Step("type", 3, "say \"hi\" #9"), PilotRules.parse("type #3 \"say \\\"hi\\\" #9\""))
         assertEquals(Step("scroll", 4, "up"), PilotRules.parse("scroll up #4"))
         assertEquals(Step("wait", null, "3000"), PilotRules.parse("wait 90000"))
-        for (junk in listOf("I will click #3", "click \"Send\"", "press power", "type \"x\"", "")) assertNull(junk, PilotRules.parse(junk))
+        for (junk in listOf("I will click #3", "click", "press power", "type \"x\"", "")) assertNull(junk, PilotRules.parse(junk))
     }
 
     @Test fun asksBeforeRiskyTaps() {
@@ -23,6 +23,9 @@ class PilotRulesTest {
         assertTrue(PilotRules.risky("Enviar", "com.chat:id/send_button"))
         assertTrue(PilotRules.risky("", "com.chat:id/btnSend"))
         for (l in listOf("Search", "Alarm", "Settings", "Sender name", "Next")) assertFalse(l, PilotRules.risky(l, ""))
+        for (l in listOf("Like asha's post", "Comment on Asha’s post", "Comment")) assertFalse(l, PilotRules.risky(l, ""))
+        for (l in listOf("Post", "Post comment", "Delete Asha's post", "Share Asha's post")) assertTrue(l, PilotRules.risky(l, ""))
+        assertTrue(PilotRules.risky("Comment", "", drafted = true)) // now it would publish
         assertTrue(PilotRules.enterIsSafe("Search settings", ""))
         assertFalse(PilotRules.enterIsSafe("Message", "com.chat:id/entry"))
     }
@@ -31,6 +34,29 @@ class PilotRulesTest {
         val got = PilotRules.commands("type #4 \"one\ntwo\"\npress enter").map { PilotRules.parse(it) }
         assertEquals(listOf(PilotRules.Step("type", 4, "one\ntwo"), PilotRules.Step("press", null, "enter")), got)
         assertEquals(listOf(null), PilotRules.commands("type #4 \"one\npress enter").map { PilotRules.parse(it) })
+    }
+
+    @Test fun tapsByNameNotByGuess() {
+        val keys = listOf("clear", "delete", "3", "0", "", "Share", "Share")
+        assertEquals(PilotRules.Step("click", null, "plus"), PilotRules.parse("click \"plus\""))
+        assertEquals(2, PilotRules.pick(keys, null, "3").first)
+        assertEquals(0, PilotRules.pick(keys, null, "Clear").first)
+        assertEquals(null, PilotRules.pick(keys, 3, "").first) // "#3": the key 3, or the third one? Say its name
+        assertEquals(4, PilotRules.pick(keys, 5, "").first) // no name: the number will do
+        assertEquals(null, PilotRules.pick(keys, 2, "Like Sam's post").first) // not here: never tap something else
+        assertEquals(null, PilotRules.pick(keys, null, "Share").first)
+        assertEquals(6, PilotRules.pick(keys, 7, "Share").first)
+    }
+
+    @Test fun namedButtonsHaveNoNumberToGuess() {
+        assertEquals("App: X\n#1 scroll area \"Feed\"\nbutton \"Like\"\n#3 button \"Share\"\n#4 button \"Share\"\n#5 button \"\"\n#6 field \"Comment\"\nswitch \"Wi-Fi\" on",
+            PilotRules.listed("App: X\n#1 scroll area \"Feed\"\n#2 button \"Like\"\n#3 button \"Share\"\n#4 button \"Share\"\n#5 button \"\"\n#6 field \"Comment\"\n#7 switch \"Wi-Fi\" on"))
+    }
+
+    @Test fun carriesOnWhileTheButtonsStay() {
+        assertTrue(PilotRules.sameControls(listOf("5", "plus", "4", "equals"), listOf("5", "plus", "4", "equals")))
+        assertFalse(PilotRules.sameControls(listOf("Comment", "Share"), listOf("Add a comment", "Post", "Share")))
+        assertFalse(PilotRules.sameControls(listOf("", ""), listOf("", ""))) // buttons without names prove nothing
     }
 
     @Test fun staysOutOfMoneyAndPasswordApps() {
