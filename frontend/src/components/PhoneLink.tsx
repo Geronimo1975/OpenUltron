@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScanLine, Sparkles, X } from 'lucide-react';
 import { cloudNames, pcKeys } from '../lib/brain';
 import { readQr, type PhoneLink } from '../lib/phone';
-import { linkCode, qr, readLinkCode } from '../lib/qr';
+import { linkCode, parseTailnetAddress, qr, readLinkCode } from '../lib/qr';
 import { CAM_CSS, openCam } from './PhoneVision';
 
 /** On the PC: the code the phone scans. Dark on white, with the quiet border readers need. */
@@ -22,6 +22,15 @@ export function LinkQr({ address, pairKey }: { address: string; pairKey: string 
   );
 }
 
+/** Validate a manually typed PC link using the same https + *.ts.net rule as the QR code. */
+export function validateManualLink(addressRaw: string, keyRaw: string): { address: string; key: string } | { error: string } {
+  const address = parseTailnetAddress(addressRaw);
+  if (!address) return { error: 'Use the https://…ts.net address shown on your PC.' };
+  const key = keyRaw.trim();
+  if (!key) return { error: 'Enter the pairing key shown on your PC.' };
+  return { address, key };
+}
+
 /** On the phone: run alone, or linked to the PC. */
 export function PhoneLinkSettings(p: {
   link: PhoneLink;
@@ -35,10 +44,22 @@ export function PhoneLinkSettings(p: {
   const { link } = p;
   const paired = !!(link.address && link.key);
   const clouds = cloudNames(link);
+  const pc = pcKeys();
+  const hasPcKeys = (['nvidia', 'openrouter', 'google', 'claude', 'openai'] as const).some((k) => !!pc[k]) || !!pc.other;
+  const [linkError, setLinkError] = useState('');
   const field = (k: 'address' | 'key' | 'cloudBase' | 'cloudKey' | 'cloudModel') => ({
     value: link[k],
-    onChange: (e: { target: { value: string } }) => p.onChange({ ...link, [k]: e.target.value }),
+    onChange: (e: { target: { value: string } }) => {
+      if (k === 'address' || k === 'key') setLinkError('');
+      p.onChange({ ...link, [k]: e.target.value });
+    },
   });
+  const saveManual = () => {
+    const res = validateManualLink(link.address, link.key);
+    if ('error' in res) return setLinkError(res.error);
+    setLinkError('');
+    p.onSave({ ...link, ...res });
+  };
   return (
     <fieldset>
       <legend>How Ultron runs</legend>
@@ -70,14 +91,15 @@ export function PhoneLinkSettings(p: {
               Pairing key (from the PC)
               <input type="password" {...field('key')} />
             </label>
-            <button className="jv-reset" onClick={() => p.onSave(link)}>Save and connect</button>
+            <button className="jv-reset" onClick={saveManual}>Save and connect</button>
+            {linkError && <p className="jv-hint" role="alert">{linkError}</p>}
           </details>
           {paired && <button className="jv-reset" onClick={p.onForget}>Forget this PC and its AI keys</button>}
         </>
       )}
       <p className="jv-hint">
         {clouds.length
-          ? `Without the PC: ${clouds.join(', ')}${Object.values(pcKeys()).some(Boolean) ? ' (keys copied from your PC)' : ''}.`
+          ? `Without the PC: ${clouds.join(', ')}${hasPcKeys ? ' (keys copied from your PC)' : ''}.`
           : 'Without the PC, Ultron needs a free AI key or Gemma on this phone.'}
       </p>
       <button className="jv-reset jv-go" onClick={p.onSetup}><Sparkles size={18} aria-hidden /> Set up Ultron’s brain</button>

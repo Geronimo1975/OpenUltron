@@ -21,6 +21,8 @@ fn main() {
                     "gemmadelete",
                     "open",
                     "paste",
+                    "vaultget",
+                    "vaultset",
                 ]),
             ),
     )

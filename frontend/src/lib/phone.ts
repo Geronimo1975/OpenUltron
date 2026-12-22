@@ -13,6 +13,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { authHeaders, isTauri } from './api';
 import { copyPcKeys, type Paid, type Provider } from './brain';
+import { parseTailnetAddress } from './qr';
+import { getLinkSecrets, LINK_SECRET_KEYS, saveLinkSecrets, useVault, type LinkSecrets } from './vault';
 
 export type PhoneLink = {
   address: string; // https://my-pc.tail1234.ts.net (from Settings on the PC)
@@ -54,14 +56,27 @@ export const onPhone = (): boolean => isTauri() && /Android/i.test(navigator.use
 
 export function loadLink(): PhoneLink {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(LINK) || '{}') };
+    const raw = JSON.parse(localStorage.getItem(LINK) || '{}') as Partial<PhoneLink>;
+    return useVault() ? { ...DEFAULTS, ...raw, ...getLinkSecrets() } : { ...DEFAULTS, ...raw };
   } catch {
     return DEFAULTS;
   }
 }
 
 export function saveLink(l: PhoneLink): void {
-  localStorage.setItem(LINK, JSON.stringify({ ...l, address: l.address.trim().replace(/\/+$/, '') }));
+  const cleanAddress = l.address.trim().replace(/\/+$/, '');
+  const full = { ...l, address: cleanAddress };
+  if (useVault()) {
+    const publicPart: Record<string, unknown> = { ...full };
+    const secrets: LinkSecrets = {};
+    for (const k of LINK_SECRET_KEYS) {
+      if (l[k]) secrets[k] = l[k];
+      delete publicPart[k];
+    }
+    void saveLinkSecrets(secrets, publicPart, full);
+    return;
+  }
+  localStorage.setItem(LINK, JSON.stringify(full));
 }
 
 let synced = false;
@@ -73,11 +88,12 @@ export const hub = (): string => (onPhone() && synced ? loadLink().address : '')
 /** Is the PC reachable right now? Updates hub(). On sync, uploads queued chat. */
 export async function checkLink(): Promise<boolean> {
   if (!onPhone()) return true;
-  const { address, key, standalone } = loadLink();
+  const { address, key, standalone, paid } = loadLink();
+  const safeAddress = parseTailnetAddress(address);
   let ok = false;
-  if (address && key && !standalone) {
+  if (safeAddress && key && !standalone) {
     try {
-      const r = await fetch(`${address}/v1/ultron/phone`, {
+      const r = await fetch(`${safeAddress}/v1/ultron/phone`, {
         headers: { 'X-Ultron-Phone': key },
         signal: AbortSignal.timeout(3000),
       });
@@ -88,7 +104,7 @@ export async function checkLink(): Promise<boolean> {
   }
   const was = synced;
   synced = ok;
-  if (ok && !was) await Promise.all([flushQueue(), copyPcKeys(address, key)]);
+  if (ok && !was && safeAddress) await Promise.all([flushQueue(), copyPcKeys(safeAddress, key, !!paid)]);
   return ok;
 }
 

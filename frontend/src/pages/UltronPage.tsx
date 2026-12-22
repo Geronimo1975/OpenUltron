@@ -17,6 +17,7 @@ import { PhoneHud, useBack, type Sheet } from '../components/PhoneHud';
 import { LinkQr, PhoneLinkSettings, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
 import { answer, cloudNames, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, warmGemma, why } from '../lib/brain';
+import { hydrateVault } from '../lib/vault';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -370,10 +371,23 @@ export function UltronPage() {
       historyRef.current = past.filter((e) => e.ts > fresh).slice(-10).map((e) => ({ role: e.role === 'ultron' ? 'assistant' : 'user', content: e.text }));
   }, []);
   useEffect(() => {
-    void relink();
-    if (!onPhone()) return;
+    let dead = false;
+    void hydrateVault().then(() => {
+      if (dead) return;
+      const hydrated = loadLink();
+      setPhoneLink(hydrated);
+      setSetup((s) => (s === 'start' && (hydrated.address || cloudNames(hydrated).length) ? null : s));
+      void relink();
+    });
+    if (!onPhone())
+      return () => {
+        dead = true;
+      };
     const id = setInterval(() => void checkLink().then((ok) => setLinkState(ok ? 'synced' : 'standalone')), 15000);
-    return () => clearInterval(id);
+    return () => {
+      dead = true;
+      clearInterval(id);
+    };
   }, [relink]);
   const [draft, setDraft] = useState('');
   // Owner lock: when on, only this window can change or restart Ultron.
@@ -2211,6 +2225,9 @@ export function UltronPage() {
               >
                 Unpair all phones
               </button>
+              <p className="jv-hint">
+                Unpairing blocks phones from this PC, but AI keys already copied stay on the phone. If a phone is lost, replace your AI keys.
+              </p>
             </fieldset>
             )}
             <fieldset>
