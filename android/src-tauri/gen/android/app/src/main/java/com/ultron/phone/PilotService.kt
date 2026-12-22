@@ -215,7 +215,10 @@ class PilotService : AccessibilityService() {
 
     // --------------------------------------------------------------- acting
     private fun act(s: PilotRules.Step, screen: Screen): String {
-        val item = s.id?.let { screen.items.getOrNull(it - 1) ?: return "there is no #$it" }
+        val item = if (s.cmd == "click") {
+            val (at, problem) = PilotRules.pick(screen.items.map { PilotRules.redact(it.label.ifEmpty { codeName(it.node) }) }, s.id, s.text)
+            screen.items[at ?: return problem]
+        } else s.id?.let { screen.items.getOrNull(it - 1) ?: return "there is no #$it" }
         if (item != null && (!item.node.refresh() || !item.node.isVisibleToUser)) return "#${s.id} is gone, look again"
         if (item != null) guard(item.pkg)
         return when (s.cmd) {
@@ -244,7 +247,11 @@ class PilotService : AccessibilityService() {
             "scroll" -> {
                 val target = item?.node ?: screen.items.map { it.node }.filter { it.isScrollable }.maxByOrNull { val r = Rect(); it.getBoundsInScreen(r); r.width() * r.height() }
                     ?: return "nothing scrolls here"
-                if (target.performAction(if (s.text == "up") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) "ok" else "it doesn't scroll further"
+                val way = if (s.text == "up") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                if (!target.performAction(way)) return "it doesn't scroll further"
+                // A list moves a page at a time, a web page only a fifth of one.
+                if (target.className?.contains("WebView") == true) repeat(2) { SystemClock.sleep(150); target.performAction(way) }
+                "ok"
             }
             else -> { SystemClock.sleep(s.text.toLong()); "ok" }
         }
@@ -373,7 +380,7 @@ class PilotService : AccessibilityService() {
     }
 
     companion object {
-        const val ROUNDS = 12 // screens looked at per request
+        const val ROUNDS = 25 // screens looked at per request
         @Volatile var on: PilotService? = null
     }
 }

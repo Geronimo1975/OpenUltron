@@ -14,7 +14,7 @@ class PilotRulesTest {
         assertEquals(Step("type", 3, "say \"hi\" #9"), PilotRules.parse("type #3 \"say \\\"hi\\\" #9\""))
         assertEquals(Step("scroll", 4, "up"), PilotRules.parse("scroll up #4"))
         assertEquals(Step("wait", null, "3000"), PilotRules.parse("wait 90000"))
-        for (junk in listOf("I will click #3", "click \"Send\"", "press power", "type \"x\"", "")) assertNull(junk, PilotRules.parse(junk))
+        for (junk in listOf("I will click #3", "click", "press power", "type \"x\"", "")) assertNull(junk, PilotRules.parse(junk))
     }
 
     @Test fun asksBeforeRiskyTaps() {
@@ -34,6 +34,18 @@ class PilotRulesTest {
         val got = PilotRules.commands("type #4 \"one\ntwo\"\npress enter").map { PilotRules.parse(it) }
         assertEquals(listOf(PilotRules.Step("type", 4, "one\ntwo"), PilotRules.Step("press", null, "enter")), got)
         assertEquals(listOf(null), PilotRules.commands("type #4 \"one\npress enter").map { PilotRules.parse(it) })
+    }
+
+    @Test fun tapsByNameNotByGuess() {
+        val keys = listOf("clear", "delete", "3", "0", "", "Share", "Share")
+        assertEquals(PilotRules.Step("click", null, "plus"), PilotRules.parse("click \"plus\""))
+        assertEquals(2, PilotRules.pick(keys, null, "3").first)
+        assertEquals(0, PilotRules.pick(keys, null, "Clear").first)
+        assertEquals(null, PilotRules.pick(keys, 3, "").first) // "#3": the key 3, or the third one? Say its name
+        assertEquals(4, PilotRules.pick(keys, 5, "").first) // no name: the number will do
+        assertEquals(null, PilotRules.pick(keys, 2, "Like Sam's post").first) // not here: never tap something else
+        assertEquals(null, PilotRules.pick(keys, null, "Share").first)
+        assertEquals(6, PilotRules.pick(keys, 7, "Share").first)
     }
 
     @Test fun carriesOnWhileTheButtonsStay() {
