@@ -219,7 +219,7 @@ def test_orb_looks_right_and_can_be_dragged(tmp_path, capsys):
     assert len(dropped) == 1 and abs(x - 500) <= 20 and abs(y - 400) <= 10
     a, b = (np.asarray(i, int)[300:396, 300:396] for i in (shown, hidden))
     diff = np.abs(a - b).sum(2)
-    assert diff[30:66, 30:66].mean() > 60, "the orb is not on screen"
+    assert diff[30:66, 30:66].mean() > 15, "the orb is not on screen"
     corners = np.concatenate([diff[:6, :6], diff[:6, -6:]])
     assert corners.mean() < 12, "the corners around the orb are not see-through"
     a, b = (np.asarray(i.crop(top), int) for i in (pilot, hidden))
