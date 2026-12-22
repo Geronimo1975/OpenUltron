@@ -1,4 +1,4 @@
-"""Pilot's Esc watcher: a quick double tap stops it even when no look saw the key held."""
+"""Esc twice stops Pilot, even when both taps fell between two looks at the key."""
 
 from __future__ import annotations
 
