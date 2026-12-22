@@ -101,9 +101,10 @@ class PilotService : AccessibilityService() {
             show("Looking", listOf("STOP"))
             var screen = read()
             // Android hides some private screens (passwords, payments) from apps like this one.
-            // Not on the first look: just switched on, Android shows nothing yet, and opening an app is the way out.
-            if (did.isNotEmpty() && screen.items.isEmpty() && screen.pkg != packageName) // read() already looked three times
-                return "I can't see this screen, Android keeps it private. Please do this part yourself."
+            if (screen.items.isEmpty() && screen.pkg != packageName) // read() already looked three times
+                // Nothing at all from the start: an app update can leave Android's switch on but dead.
+                return if (did.isEmpty() && screen.pkg.isEmpty()) "Android isn't showing me your screen. In its Accessibility settings, switch Ultron Pilot off and on again."
+                else "I can't see this screen, Android keeps it private. Please do this part yourself."
             val reply = ask(routes, "Request: $request\n\nDone so far:\n${did.takeLast(12).joinToString("\n").ifEmpty { "(nothing yet)" }}\n\nScreen now:\n${screen.text}")
             if (BuildConfig.DEBUG) android.util.Log.d("UltronPilot", "SCREEN\n${screen.text}\nREPLY\n$reply") // never in a release: screens hold personal text
             var acted = false
