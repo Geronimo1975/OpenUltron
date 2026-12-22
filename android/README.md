@@ -60,7 +60,7 @@ names of the buttons on the screen, asks your AI for the next step, and taps, ty
 - The words on the screen go to the AI you chose. Card numbers and one-time codes are hidden first.
 - It asks on its own bar before sending, buying, deleting, installing and similar taps. It never
   types into password boxes, and refuses banking, payment, wallet and password apps.
-- **STOP** on the bar, or Volume Down twice, stops it.
+- **STOP** on the bar stops it at once.
 - It is a helper, not a promise: it can tap the wrong thing. Watch it work.
 
 It builds on [OpenPhoneUse](https://github.com/joungminsung/OpenPhoneUse) (MIT): see [CREDITS.md](CREDITS.md).

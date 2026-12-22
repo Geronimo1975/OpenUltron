@@ -199,7 +199,7 @@ export function PhoneHud(p: {
               </>
             ) : (
               <>
-                <p className="ph-fine">Pilot sends the words on your screen to the AI you chose. It asks before it sends, buys or deletes, never types passwords, and stays out of banking apps. Stop it with STOP or Volume Down twice.</p>
+                <p className="ph-fine">Pilot sends the words on your screen to the AI you chose. It asks before it sends, buys or deletes, never types passwords, and stays out of banking apps. Stop it with STOP.</p>
                 <button className="ph-start" onClick={() => p.onPilotCard('start')}>Start Pilot</button>
               </>
             )}
