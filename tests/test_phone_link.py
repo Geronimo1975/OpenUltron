@@ -99,18 +99,33 @@ def test_ai_keys_go_only_to_the_paired_phone(client, tmp_path, monkeypatch):
 
     r = client.get(url, headers=good)
     free = {"nvidia": "nv-1", "openrouter": "or-1", "google": "gem-1"}
-    assert r.json() == {**free, "claude": "cl-1", "openai": ""}
+    # Paid keys stay off the phone by default until requested with paid=1.
+    assert r.json() == {**free, "paid_available": ["claude"]}
     assert r.headers["cache-control"] == "no-store"
     assert "secret" not in r.text
+    assert "cl-1" not in r.text
 
-    # Another provider the PC uses goes along; one that only runs on the PC does not.
+    r_paid = client.get(f"{url}?paid=1", headers=good)
+    assert r_paid.json() == {
+        **free,
+        "claude": "cl-1",
+        "openai": "",
+        "paid_available": ["claude"],
+    }
+
+    # Custom providers need paid=1 too; local-only servers never leave.
     monkeypatch.setenv("ULTRON_PROVIDER", "deepseek")
     monkeypatch.setenv("DEEPSEEK_API_KEY", "ds-1")
-    other = client.get(url, headers=good).json()["other"]
+    default_other = client.get(url, headers=good).json()
+    assert "other" not in default_other
+    assert default_other["paid_available"] == ["claude", "other"]
+    other = client.get(f"{url}?paid=1", headers=good).json()["other"]
     assert other["key"] == "ds-1" and other["base"].startswith("https://")
     assert other["model"]
     monkeypatch.setenv("ULTRON_API_BASE", "http://localhost:1234/v1")
-    assert "other" not in client.get(url, headers=good).json()
+    local_res = client.get(f"{url}?paid=1", headers=good).json()
+    assert "other" not in local_res
+    assert "other" not in local_res["paid_available"]
 
     client.delete("/v1/ultron/phone", headers=LOCAL)
     assert client.get(url, headers=good).status_code == 403  # unpaired

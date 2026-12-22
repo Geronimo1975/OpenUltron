@@ -11,14 +11,37 @@ const FORMAT = 0b111011111000100; // level L, mask 0
 export const QR_MAX = 106;
 
 const PREFIX = 'ultron-link:';
+const TAILNET_HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net$/;
+const PAIR_KEY = /^[A-Za-z0-9_-]{16,64}$/;
 
 /** What the PC's code says. */
 export const linkCode = (address: string, key: string): string => `${PREFIX}${new URL(address).host}#${key}`;
 
+/** Parse and normalize a PC's Tailscale HTTPS address (`https://*.ts.net`), or return null. */
+export function parseTailnetAddress(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== 'https:' || u.username || u.password || u.port) return null;
+    if ((u.pathname && u.pathname !== '/') || u.search || u.hash) return null;
+    const host = u.hostname.toLowerCase();
+    return TAILNET_HOST.test(host) ? `https://${host}` : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The link inside a scanned code, or null. Only a PC on a tailnet (https, *.ts.net) counts. */
 export function readLinkCode(text: string): { address: string; key: string } | null {
-  const m = text.match(/^ultron-link:([a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net)#([A-Za-z0-9_-]{16,64})$/);
-  return m ? { address: `https://${m[1]}`, key: m[2] } : null;
+  if (!text.startsWith(PREFIX)) return null;
+  const rest = text.slice(PREFIX.length);
+  const hash = rest.indexOf('#');
+  if (hash <= 0) return null;
+  const host = rest.slice(0, hash);
+  const key = rest.slice(hash + 1);
+  if (!TAILNET_HOST.test(host) || !PAIR_KEY.test(key)) return null;
+  return { address: `https://${host}`, key };
 }
 
 const gf = (a: number, b: number): number => {

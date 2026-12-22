@@ -5,6 +5,7 @@
  */
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { withImage, type PhoneLink } from './phone';
+import { clearVaultPcKeys, readVaultPcKeys, writeVaultPcKeys, type VaultPcKeys } from './vault';
 
 type Msg = { role: string; content: string };
 type Other = { base: string; key: string; model: string };
@@ -12,7 +13,7 @@ export type Provider = 'nvidia' | 'openrouter' | 'google' | 'claude' | 'openai';
 /** The ones that cost you money. They answer only after you switch one on; 'other' is any AI you or the PC set up by address. */
 export type Paid = 'claude' | 'openai' | 'other';
 export const FREE: Provider[] = ['nvidia', 'openrouter', 'google'];
-export type AiKeys = { [p in Provider]?: string } & { other?: Other };
+export type AiKeys = VaultPcKeys;
 export type Route = { name: string; url: string; key: string; body: Record<string, unknown> } | { name: 'Gemma' };
 
 // Checked 2026-12-21. The free ones are tried in this order. `sees`: the ones for pictures.
@@ -56,25 +57,47 @@ const CLOUDS: Record<Provider, { name: string; base: string; text: string[]; see
 };
 
 // ----------------------------------------------------- the PC's keys on the phone
-const PC_KEYS = 'ultron.phone.pckeys';
-
 export function pcKeys(): AiKeys {
-  try {
-    return JSON.parse(localStorage.getItem(PC_KEYS) || '{}');
-  } catch {
-    return {};
-  }
+  return readVaultPcKeys();
 }
 
-export const forgetPcKeys = (): void => localStorage.removeItem(PC_KEYS);
+export const forgetPcKeys = (): void => {
+  void clearVaultPcKeys();
+};
 
-/** Copy the PC's AI keys, each time the phone links. An older PC has none to give. */
-export async function copyPcKeys(address: string, key: string): Promise<void> {
+export const forgetPaidPcKeys = (): void => {
+  const next = { ...readVaultPcKeys() };
+  delete next.claude;
+  delete next.openai;
+  delete next.other;
+  void writeVaultPcKeys(next);
+};
+
+/** Copy the PC's AI keys, each time the phone links. Paid keys stay on the PC unless requested. */
+export async function copyPcKeys(address: string, key: string, includePaid = false): Promise<boolean> {
   try {
-    const r = await fetch(`${address}/v1/ultron/phone/keys`, { headers: { 'X-Ultron-Phone': key }, signal: AbortSignal.timeout(5000) });
-    if (r.ok) localStorage.setItem(PC_KEYS, JSON.stringify(await r.json()));
+    const query = includePaid ? '?paid=1' : '';
+    const r = await fetch(`${address}/v1/ultron/phone/keys${query}`, {
+      headers: { 'X-Ultron-Phone': key },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) return false;
+    const data = (await r.json()) as AiKeys;
+    if (includePaid) {
+      await writeVaultPcKeys(data);
+      return true;
+    }
+    const next: AiKeys = { ...data };
+    const paidAvail = new Set<string>(next.paid_available ?? []);
+    for (const p of ['claude', 'openai', 'other'] as const) {
+      if (next[p]) paidAvail.add(p);
+      delete next[p];
+    }
+    if (paidAvail.size) next.paid_available = [...paidAvail];
+    await writeVaultPcKeys(next);
+    return true;
   } catch {
-    // keep the ones from last time
+    return false;
   }
 }
 

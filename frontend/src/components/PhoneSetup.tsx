@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, KeyRound, Monitor, Smartphone, X } from 'lucide-react';
-import { cloudNames, FREE, gemmaDelete, gemmaGet, gemmaState, keyOwner, openKeyPage, pasteKey, pcKeys, tryKey, type GemmaState, type Paid, type Provider } from '../lib/brain';
+import { cloudNames, copyPcKeys, forgetPaidPcKeys, FREE, gemmaDelete, gemmaGet, gemmaState, keyOwner, openKeyPage, pasteKey, pcKeys, tryKey, type GemmaState, type Paid, type Provider } from '../lib/brain';
 import type { PhoneLink } from '../lib/phone';
 
 export type SetupStep = 'start' | 'key' | 'gemma';
@@ -66,6 +66,8 @@ function KeyStep({ link, onSave }: { link: PhoneLink; onSave: (l: PhoneLink) => 
   const [key, setKey] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [paidBusy, setPaidBusy] = useState(false);
+  const [paidNote, setPaidNote] = useState('');
   const pc = pcKeys();
   const show = (p: Provider | null) => (setOpen(p), setKey(''), setNote(''));
 
@@ -85,8 +87,34 @@ function KeyStep({ link, onSave }: { link: PhoneLink; onSave: (l: PhoneLink) => 
   };
   const flip = (b: Provider | 'other', on: boolean) => {
     if (FREE.includes(b as Provider)) onSave({ ...link, off: on ? link.off.filter((x) => x !== b) : [...link.off, b as Provider] });
-    else if (on) setAsking(b as Paid);
-    else onSave({ ...link, paid: '' });
+    else if (on) {
+      setPaidNote('');
+      setAsking(b as Paid);
+    } else {
+      forgetPaidPcKeys();
+      onSave({ ...link, paid: '' });
+    }
+  };
+  const enablePaid = async (b: Paid) => {
+    setPaidNote('');
+    const cur = pcKeys();
+    const hasOwn = b === 'other' ? !!link.cloudKey : !!link[b];
+    const hasCopied = b === 'other' ? !!cur.other : !!cur[b];
+    if (!hasOwn && !hasCopied) {
+      if (!link.address || !link.key) {
+        return setPaidNote('Link your PC first to copy its key, or add one below.');
+      }
+      setPaidBusy(true);
+      const ok = await copyPcKeys(link.address, link.key, true);
+      setPaidBusy(false);
+      const latest = pcKeys();
+      const copied = ok && (b === 'other' ? !!latest.other : !!latest[b]);
+      if (!copied) {
+        return setPaidNote(`Connect to your PC first to copy its ${b === 'other' ? 'AI' : NAMES[b]} key, or add one below.`);
+      }
+    }
+    onSave({ ...link, paid: b });
+    setAsking(null);
   };
 
   return (
@@ -95,25 +123,31 @@ function KeyStep({ link, onSave }: { link: PhoneLink; onSave: (l: PhoneLink) => 
       <p>Free ones take turns when one is busy. A paid one is used only while you switch it on, and it then answers first.</p>
       {BRAINS.map((b) => {
         const free = FREE.includes(b as Provider);
+        const pcHasAvail = !free && !!pc.paid_available?.includes(b as Paid);
         const mine = b === 'other' ? link.cloudKey : link[b];
-        const has = !!(mine || pc[b]);
+        const hasCopied = !!(mine || pc[b]);
+        const has = hasCopied || pcHasAvail;
         if (b === 'other' && !has) return null; // added under Settings, "Use another AI"
         const name = b === 'other' ? 'Another AI' : NAMES[b];
-        const on = has && (free ? !link.off.includes(b as Provider) : link.paid === b);
+        const on = hasCopied && (free ? !link.off.includes(b as Provider) : link.paid === b);
+        const keySource = mine ? 'Key added' : pc[b] ? 'Key from your PC' : 'Key on your PC';
         return (
           <section key={b} className="pu-ai" aria-label={name}>
             <div>
               <button onClick={() => b !== 'other' && show(open === b ? null : b)} aria-expanded={open === b}>
                 <b>{name}</b>
-                <small>{free ? 'Free' : 'Paid'} · {!has ? 'Add a key' : `${mine ? 'Key added' : 'Key from your PC'}, ${on ? 'on' : 'off'}`}</small>
+                <small>{free ? 'Free' : 'Paid'} · {!has ? 'Add a key' : `${keySource}, ${on ? 'on' : 'off'}`}</small>
               </button>
               {has && <input type="checkbox" role="switch" checked={on} onChange={(e) => flip(b, e.target.checked)} aria-label={`Use ${name}`} />}
             </div>
             {asking === b && (
               <div className="pu-cost" role="alertdialog" aria-label={`Use ${name}?`}>
                 <p><b>This will cost you money.</b> {name} is a paid API: every answer is charged to your account there. Make sure you have enough credits.</p>
-                <button className="jv-reset jv-go" onClick={() => (onSave({ ...link, paid: b as Paid }), setAsking(null))}>Yes, use {name}</button>
-                <button className="jv-reset" onClick={() => setAsking(null)}>Keep it off</button>
+                <button className="jv-reset jv-go" disabled={paidBusy} onClick={() => void enablePaid(b as Paid)}>
+                  {paidBusy ? 'Copying key from PC…' : `Yes, use ${name}`}
+                </button>
+                <button className="jv-reset" disabled={paidBusy} onClick={() => (setAsking(null), setPaidNote(''))}>Keep it off</button>
+                {paidNote && <p role="status">{paidNote}</p>}
               </div>
             )}
             {open === b && (

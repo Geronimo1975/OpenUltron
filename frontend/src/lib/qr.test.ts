@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ecc, linkCode, qr, QR_MAX, readLinkCode } from './qr';
+import { ecc, linkCode, parseTailnetAddress, qr, QR_MAX, readLinkCode } from './qr';
 
 const KEY = 'abcDEF123_-abcDEF123_-abcDEF1234';
 
@@ -48,5 +48,23 @@ describe('phone link code', () => {
     const zero = new Array<number>(108).fill(0);
     expect(ecc(zero).every((b) => b === 0)).toBe(true);
     expect(ecc([...zero.slice(1), 1]).some((b) => b)).toBe(true);
+  });
+
+  it('validates typed PC addresses with the same https + ts.net rule as QR', () => {
+    expect(parseTailnetAddress('https://my-pc.tail1234.ts.net')).toBe('https://my-pc.tail1234.ts.net');
+    expect(parseTailnetAddress('  HTTPS://My-PC.tail1.ts.net/  ')).toBe('https://my-pc.tail1.ts.net');
+    for (const bad of [
+      '',
+      'http://my-pc.tail1234.ts.net',
+      'my-pc.tail1234.ts.net',
+      'https://evil.example.com',
+      'https://pc.ts.net.evil.com',
+      'https://user@pc.tail1.ts.net',
+      'https://pc.tail1.ts.net:8443',
+      'https://pc.tail1.ts.net/extra',
+      'javascript:alert(1)',
+    ]) {
+      expect(parseTailnetAddress(bad), bad).toBeNull();
+    }
   });
 });
