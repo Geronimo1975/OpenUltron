@@ -111,14 +111,17 @@ _YES_AND = re.compile(
     r"^\s*(yes|yeah|yep|ok(ay)?|sure|go ahead|haan?)\b[\s,.!]*(.*)$", re.I
 )
 _YES_FILLER = set("the it that this please now app ultron sir and".split())
-_UNSURE = set("no not don dont cancel stop wait but instead keep".split())
+_UNSURE = set(
+    "no not don dont cancel stop wait but instead keep nahi mat nao nein nicht non".split()
+)
 
 
 def _restates(said: str, question: str) -> bool:
     """A yes that only repeats the pending action ("yes, close the calculator"):
     every other word is in the question Ultron asked, and none takes it back."""
     m = _YES_AND.match(said)
-    if not m:
+    # Only a-z is compared below, so "yes नहीं" or "ok, não" would lose its no.
+    if not m or not m[3].isascii():
         return False
     words = set(re.findall(r"[a-z]+", m[3].lower())) - _YES_FILLER
     asked = re.findall(r"[a-z]+", question.lower())
