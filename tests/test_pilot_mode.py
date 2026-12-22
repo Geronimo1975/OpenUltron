@@ -1,7 +1,10 @@
 """Pilot mode: each line the model writes runs at once, through the brain's tools."""
 
 import sys
+import time
 import types
+
+import pytest
 
 from tests.desktop_fakes import fake_desktop_control
 from ultron.server import pilot_mode as p
@@ -194,3 +197,22 @@ def test_open_app_understands_edge_browser(monkeypatch):
         "open_app", {"name": "the Edge browser"}, "open the edge browser"
     )
     assert asked == ["edge"] and out == "Opened the Edge browser."
+
+
+def test_esc_twice_stops_a_run(monkeypatch):
+    keys = iter([True, False, True] + [False] * 400)
+    monkeypatch.setattr(p, "_esc_down", lambda: next(keys, False))
+    stop = p._Stop()
+    for _ in range(80):
+        if stop.why:
+            break
+        time.sleep(0.025)
+    stop.close()
+    assert "Esc twice" in stop.why
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="reads Windows' own key state")
+def test_reads_esc_and_the_pointer_on_windows():
+    assert p._esc_down() in (True, False)
+    x, y = p._cursor_pos()
+    assert isinstance(x, int) and isinstance(y, int)
