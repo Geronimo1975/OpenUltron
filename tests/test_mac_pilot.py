@@ -206,3 +206,18 @@ def test_pointer_and_double_esc():
     time.sleep(0.2)
     assert pilot_mode._cursor_pos() == (200, 300)
     assert pilot_mode._esc_down() is False
+
+
+def test_desktop_control_is_off_when_it_cant_work(monkeypatch):
+    from ultron.server import pilot_mode
+    from ultron.server import ultron_brain as b
+
+    monkeypatch.setenv("ULTRON_DISABLE_DESKTOP_CONTROL", "1")
+    assert not b.desktop_control_enabled()
+    monkeypatch.delenv("ULTRON_DISABLE_DESKTOP_CONTROL")
+    monkeypatch.setattr(b.sys, "platform", "darwin")
+    monkeypatch.setitem(sys.modules, "ultron.server.mac_desktop", None)
+    assert not b.desktop_control_enabled()  # installed without the desktop extras
+    monkeypatch.setattr(b.sys, "platform", "linux")
+    monkeypatch.setitem(pilot_mode.STATE, "on", False)
+    assert "not supported here" in b._pilot(True)
