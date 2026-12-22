@@ -50,6 +50,13 @@ Tap the core to talk. **Unpair all phones** on the PC locks every phone out at o
 - Paid keys on the PC are not copied until you switch a paid AI on.
 - The app has no remote-control server of its own.
 
+## Instant commands
+
+These work at once, without an AI key or internet: "open WhatsApp", "set an alarm for 7:30 am", "set a
+timer for 10 minutes", "pause", "next song", "volume 40", "turn on the flashlight", "what's my battery",
+"open Wi-Fi settings", "call 98765 43210" (you press call). "Play …" needs your music app or YouTube.
+Linked to your PC, the PC gets these; add "on my phone" to do them here.
+
 ## Pilot (Android 11 or newer)
 
 Tap the crosshair and say what to do: "open Clock and set an alarm for 7". Ultron reads the

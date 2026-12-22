@@ -18,6 +18,7 @@ import { LinkQr, PhoneLinkSettings, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
 import { answer, cloudNames, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, warmGemma, why } from '../lib/brain';
 import { hydrateVault } from '../lib/vault';
+import { parseCommand, runCommand } from '../lib/commands';
 import { fly, pilotState } from '../lib/pilot';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
@@ -894,6 +895,17 @@ export function UltronPage() {
         if (!flyingRef.current) tapPilot();
         abortRef.current = null;
         return go('idle');
+      }
+      const command = onPhone() ? parseCommand(text, isSynced()) : null;
+      const did = command && (await runCommand(command));
+      if (runId !== runIdRef.current) return;
+      if (did) {
+        say({ role: 'ultron', text: did });
+        go('speaking');
+        await playBrowser(did, runId);
+        if (runId !== runIdRef.current) return;
+        abortRef.current = null;
+        return resume();
       }
       if (onPhone() && flyingRef.current) {
         const said = await fly(text, loadLink(), abort.signal);

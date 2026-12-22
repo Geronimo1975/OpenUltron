@@ -37,12 +37,24 @@ fn pilot<R: Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
+/// Instant commands that need no AI: open an app, alarms, timers, music, volume, flashlight.
+fn command<R: Runtime>() -> TauriPlugin<R> {
+    Builder::new("ultroncommand")
+        .setup(|_app, _api| {
+            #[cfg(target_os = "android")]
+            _api.register_android_plugin("com.ultron.phone", "CommandPlugin")?;
+            Ok(())
+        })
+        .build()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(voice())
         .plugin(brain())
         .plugin(pilot())
+        .plugin(command())
         .run(tauri::generate_context!())
         .expect("error while running Ultron");
 }
