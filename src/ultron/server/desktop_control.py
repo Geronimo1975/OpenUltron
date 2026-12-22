@@ -1152,7 +1152,7 @@ def execute(action: str, args: dict[str, Any]) -> str:
 
 
 if __name__ == "__main__":  # read-only self-check: what's in the active window?
-    auto = _auto()
+    import uiautomation as auto
 
     with auto.UIAutomationInitializerInThread():
         win = _window("")
