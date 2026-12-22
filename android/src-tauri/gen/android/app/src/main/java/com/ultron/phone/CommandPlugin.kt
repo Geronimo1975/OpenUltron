@@ -110,6 +110,16 @@ class CommandPlugin(private val activity: Activity) : Plugin(activity) {
             go(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, a.number).putExtra(AlarmClock.EXTRA_SKIP_UI, true))
             "Timer started: ${span(a.number)}."
         }
+        "remindat" -> if (a.hour !in 0..23 || a.minute !in 0..59 || a.text.isBlank()) null else {
+            go(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, a.hour).putExtra(AlarmClock.EXTRA_MINUTES, a.minute)
+                .putExtra(AlarmClock.EXTRA_MESSAGE, a.text.take(100)).putExtra(AlarmClock.EXTRA_SKIP_UI, true))
+            "I'll remind you at ${clock(a.hour, a.minute)}: ${a.text}. It's in your clock app."
+        }
+        "remindin" -> if (a.number !in 1..86400 || a.text.isBlank()) null else {
+            go(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, a.number)
+                .putExtra(AlarmClock.EXTRA_MESSAGE, a.text.take(100)).putExtra(AlarmClock.EXTRA_SKIP_UI, true))
+            "I'll remind you in ${span(a.number)}: ${a.text}. It's in your clock app."
+        }
         "pause" -> if (!audio.isMusicActive) SILENT else { key(KeyEvent.KEYCODE_MEDIA_PAUSE); "Paused." }
         "play" -> { key(KeyEvent.KEYCODE_MEDIA_PLAY); "Playing." }
         "next" -> { key(KeyEvent.KEYCODE_MEDIA_NEXT); "Next one." }

@@ -39,6 +39,17 @@ const PIECE = String.raw`(?:(?:the|this|my) )?(?:song|track|music|video|playback
 
 const alarm = (at: Date | null, text = ''): Command | null =>
   at && { action: 'alarm', hour: at.getHours(), minute: at.getMinutes(), text: text.trim() };
+// A reminder is an alarm or timer with your words on it: the clock app rings on time, also after a restart.
+// ponytail: so it reaches 24 hours ahead; later days need the calendar.
+const DAY = 24 * 3600_000;
+const remindIn = (what: string, s: number): Command => (s >= 1 && s * 1000 <= DAY ? { action: 'remindin', number: s, text: what.trim() } : { action: 'toofar' });
+function remindAt(what: string, clock: string, tomorrow: boolean, now: Date): Command | null {
+  // "tomorrow at 9" is its morning; read it from midnight.
+  const from = tomorrow ? new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, -1) : now;
+  const at = nextClock(clock, from, tomorrow);
+  if (!at) return null;
+  return at.getTime() - now.getTime() > DAY ? { action: 'toofar' } : { action: 'remindat', hour: at.getHours(), minute: at.getMinutes(), text: what.trim() };
+}
 const torch = (how: string): Command => ({ action: 'torch', number: /on|enable/i.test(how) ? 1 : 0 });
 const LIGHT = String.raw`(?:the |my )?(?:flash ?light|torch(?: ?light)?)`;
 
@@ -67,6 +78,10 @@ const RULES: Rule[] = [
       return s >= 1 && s <= 86400 ? { action: 'timer', number: s } : null;
     },
   ],
+  [`remind me (?:in|after) ${SPAN} (?:to|about|that) (.{2,100})`, (m) => remindIn(m[3], seconds(m[1], m[2]))],
+  [`remind me (?:to|about|that) (.{2,100}?) (?:in|after) ${SPAN}`, (m) => remindIn(m[1], seconds(m[2], m[3]))],
+  [`remind me (tomorrow )?at ${CLOCK}( tomorrow)? (?:to|about|that) (.{2,100})`, (m, now) => remindAt(m[4], m[2], !!(m[1] || m[3]), now)],
+  [`remind me (tomorrow )?(?:to|about|that) (.{2,100}?)( tomorrow)? at ${CLOCK}( tomorrow)?`, (m, now) => remindAt(m[2], m[4], !!(m[1] || m[3] || m[5]), now)],
   ["what(?:'?s| is) (?:my |the )?battery(?: level| status| percentage)?|how much battery (?:do i have|is left)(?: left)?|(?:my )?battery (?:level|status|percentage)", () => ({ action: 'battery' })],
   ['(?:open|show|go to) (?:the |my )?(?:([\\p{L}-]+) )?settings', (m) => {
     const page = PAGES[(m[1] ?? '').toLowerCase()];
@@ -102,4 +117,5 @@ export function parseCommand(said: string, linked = false, now = new Date()): Co
 
 /** Does it. What Ultron says, or null when the phone can't (no such app): then the AI gets the sentence. */
 export const runCommand = (c: Command): Promise<string | null> =>
+  c.action === 'toofar' ? Promise.resolve('I can set reminders up to 24 hours ahead for now.') :
   invoke<{ said?: string }>('plugin:ultroncommand|run', c).then((r) => r.said || null, () => null);

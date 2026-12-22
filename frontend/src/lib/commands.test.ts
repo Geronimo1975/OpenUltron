@@ -18,6 +18,12 @@ it.each([
   ['wake me up at 7', { action: 'alarm', hour: 7, minute: 0, text: 'Wake up' }],
   ['set a timer for 10 minutes', { action: 'timer', number: 600 }],
   ['start a 2 hour timer', { action: 'timer', number: 7200 }],
+  ['remind me in 20 minutes to check the oven', { action: 'remindin', number: 1200, text: 'check the oven' }],
+  ['remind me to stretch in an hour', { action: 'remindin', number: 3600, text: 'stretch' }],
+  ['remind me to call mom at 5 pm', { action: 'remindat', hour: 17, minute: 0, text: 'call mom' }],
+  ['remind me at 9 pm to lock the door', { action: 'remindat', hour: 21, minute: 0, text: 'lock the door' }],
+  ['remind me tomorrow at 9 to pay the rent', { action: 'remindat', hour: 9, minute: 0, text: 'pay the rent' }],
+  ['remind me to pay the rent tomorrow at 6 pm', { action: 'toofar' }],
   ['pause the music', { action: 'pause' }],
   ['play the next song', { action: 'next' }],
   ['volume 40%', { action: 'volume', number: 40 }],
@@ -31,7 +37,7 @@ it.each([
 ])('%s', (text, want) => expect(said(text)).toEqual(want));
 
 it.each([
-  'open whatsapp and message Ravi, then call him back in the evening', 'turn on the lights', 'call me boss', 'call it a day', 'call Mom', 'set an alarm',
+  'open whatsapp and message Ravi, then call him back in the evening', 'turn on the lights', 'call me boss', 'call it a day', 'call Mom', 'set an alarm', 'remind me about the meeting', 'remind me to be kind',
   'set an alarm for 25', 'what is the time', 'how does a battery work', 'play a game with me', 'play chess', 'play', 'volume 400', 'set a timer for 0 seconds', '',
 ])('leaves "%s" to the AI', (text) => expect(said(text)).toBeNull());
 
@@ -52,4 +58,5 @@ it('reads clock times as the next moment they can mean', () => {
 it('hands back what the phone cannot do', async () => {
   expect(await runCommand({ action: 'open', text: 'clock' })).toBe('Opening Clock.');
   expect(await runCommand({ action: 'open', text: 'door' })).toBeNull();
+  expect(await runCommand({ action: 'toofar' })).toMatch(/24 hours/);
 });

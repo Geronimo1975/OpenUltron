@@ -54,7 +54,7 @@ Tap the core to talk. **Unpair all phones** on the PC locks every phone out at o
 
 These work at once, without an AI key or internet: "open WhatsApp", "set an alarm for 7:30 am", "set a
 timer for 10 minutes", "pause", "next song", "volume 40", "turn on the flashlight", "what's my battery",
-"open Wi-Fi settings", "call 98765 43210" (you press call). "Play …" needs your music app or YouTube.
+"remind me to call Mom at 5 pm", "open Wi-Fi settings", "call 98765 43210" (you press call). "Play …" needs your music app or YouTube.
 Linked to your PC, the PC gets these; add "on my phone" to do them here.
 
 ## Without your PC
