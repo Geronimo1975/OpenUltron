@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from types import SimpleNamespace as NS
 
 import pytest
 
-from ultron.server import desktop_control as dc
 from ultron.server import pilot_mode as pm
 
 HELD, TAPPED = 0x8000, 0x0001  # GetAsyncKeyState: down now, pressed since the last call
@@ -59,7 +59,10 @@ class _Keyboard:
         return send
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="real keys and mouse: Windows")
 def test_esc_ends_a_long_typing(monkeypatch):
+    from ultron.server import desktop_control as dc
+
     keys = _Keyboard()
     monkeypatch.setattr(dc, "_user32", keys)
     monkeypatch.setattr(dc, "HALT", lambda: keys.sent >= 6)  # a letter is 2 events
@@ -67,7 +70,10 @@ def test_esc_ends_a_long_typing(monkeypatch):
     assert keys.sent == 6
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="real keys and mouse: Windows")
 def test_no_click_or_key_after_esc(monkeypatch):
+    from ultron.server import desktop_control as dc
+
     keys = _Keyboard()
     monkeypatch.setattr(dc, "_user32", keys)
     monkeypatch.setattr(dc, "GLIDE", True)
