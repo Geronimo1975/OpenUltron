@@ -9,6 +9,7 @@ import { isBargeIn, isPastEcho } from '../lib/echo';
 import { checkNoAudio, checkOwnerPcm, ignoredNote, isIgnoredNote, isOwnerBlob, type Verdict } from '../lib/voiceCheck';
 import { monthStats } from '../lib/supportStats';
 import { shouldAutoStartMic, transcriptStandbyHint } from '../lib/handsFree';
+import { LANGUAGES } from '../lib/languages';
 import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
@@ -67,7 +68,7 @@ const KOKORO_VOICES = [
 type Settings = {
   accent: Accent;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
-  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR';
+  lang: string; // en-IN, en-GB, en-US, hi-IN, or a tag from lib/languages
   engine: 'ultron' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
@@ -151,8 +152,11 @@ function systemPrompt(s: Settings, brief = false): string {
     s.replyStyle === 'short'
       ? 'Reply in one to three short spoken sentences.'
       : 'Reply thoroughly but conversationally, in short spoken sentences.';
+  const other = LANGUAGES.find((l) => l.tag === s.lang);
   const language =
-    s.lang === 'pt-BR'
+    other && s.lang !== 'pt-BR'
+      ? `Always reply in ${other.name}, whatever language the request is in.`
+      : s.lang === 'pt-BR'
       ? 'Always reply in Brazilian Portuguese, whatever language the request is in. Address the user as "senhor".'
       : s.lang === 'hi-IN'
       ? 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).'
@@ -236,11 +240,11 @@ async function* streamTokens(url: string, body: object, signal: AbortSignal, hea
 }
 
 /** Ultron's voice from the local server (deep neural voice + metallic effect). */
-async function ultronSpeech(text: string, signal?: AbortSignal): Promise<Blob> {
+async function ultronSpeech(text: string, lang: string, signal?: AbortSignal): Promise<Blob> {
   const r = await fetch(hub() + '/v1/ultron/speak', {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ text: text.slice(0, 1500) }),
+    body: JSON.stringify({ text: text.slice(0, 1500), lang }),
     signal,
   });
   if (!r.ok) throw new Error(`voice ${r.status}`);
@@ -622,8 +626,8 @@ export function UltronPage() {
     // After Ultron stops, a short answer like "send"/"cancel" is the user,
     // even though the draft read-back contains those words.
     if (phaseRef.current === 'listening' && /^\s*(send|yes|yeah|ok|cancel|no|nope|haan|nahi|stop)\b/i.test(heard)) return false;
-    const reply: string[] = spokenRef.current.toLowerCase().match(/[a-z0-9']+/g) ?? [];
-    const all: string[] = heard.toLowerCase().match(/[a-z0-9']+/g) ?? [];
+    const reply: string[] = spokenRef.current.toLowerCase().match(/[\p{L}\p{M}\p{N}']+/gu) ?? [];
+    const all: string[] = heard.toLowerCase().match(/[\p{L}\p{M}\p{N}']+/gu) ?? [];
     // Ignore little words ("the", "to", "it") that match any reply.
     const words = all.filter((w) => w.length > 3);
     if (!words.length) return all.length > 0 && all.every((w) => reply.includes(w));
@@ -643,7 +647,7 @@ export function UltronPage() {
   const stripEcho = useCallback((heard: string): string => {
     const recent = phaseRef.current === 'speaking' || phaseRef.current === 'thinking' || Date.now() - spokeAtRef.current < 4000;
     if (!recent) return heard;
-    const norm = (w: string) => w.toLowerCase().replace(/[^a-z0-9']/g, '');
+    const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{M}\p{N}']/gu, '');
     const reply = (spokenRef.current.match(/\S+/g) ?? []).map(norm).filter(Boolean);
     const toks = heard.match(/\S+/g) ?? [];
     const words = toks.map(norm);
@@ -841,13 +845,14 @@ export function UltronPage() {
         if (runId !== runIdRef.current) return resolve();
         const s = settingsRef.current;
         // Hindi needs a Hindi voice: an English one mangles it
-        const hindi = /[\u0900-\u097f]/.test(text);
+        const hindi = s.lang !== 'mr-IN' && /[\u0900-\u097f]/.test(text);
+        const own = hindi ? 'hi-IN' : s.lang.startsWith('en') ? '' : s.lang; // its voice, not an English one
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
-        if (onPhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang).catch(() => undefined).then(resolve);
+        if (onPhone()) return void speakNative(text, own || s.lang).catch(() => undefined).then(resolve);
         const u = new SpeechSynthesisUtterance(text);
-        const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice);
+        const v = own ? speechSynthesis.getVoices().find((x) => x.lang === own) : pickBrowserVoice(s.browserVoice);
         if (v) u.voice = v;
-        if (hindi) u.lang = 'hi-IN';
+        if (own) u.lang = own;
         u.rate = s.rate;
         u.onend = u.onerror = () => resolve();
         speechSynthesis.speak(u);
@@ -951,12 +956,12 @@ export function UltronPage() {
       const engine = isSynced() ? s.engine : 'browser';
       const speak = (sentence: string) => {
         const clean = cleanForSpeech(sentence, s.creator);
-        if (!/[a-z0-9\u0900-\u097f]/i.test(clean)) return; // Hindi-only sentences are speech too
+        if (!/[\p{L}\p{N}]/u.test(clean)) return;
         const audio =
           engine === 'kokoro'
             ? synthesizeSpeech(clean, { voiceId: s.kokoroVoice, speed: s.rate, signal: abort.signal }).catch(() => null)
             : engine === 'ultron'
-              ? ultronSpeech(clean, abort.signal).catch(() => null)
+              ? ultronSpeech(clean, s.lang, abort.signal).catch(() => null)
               : null;
         playing = playing.then(async () => {
           if (runId !== runIdRef.current) return;
@@ -1014,7 +1019,7 @@ export function UltronPage() {
         replyRef.current = cleanForSpeech(full);
         setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: shown }]);
         let m: RegExpMatchArray | null;
-        while ((m = pending.match(/^([\s\S]*?[.!?…।])(\s+)/))) {
+        while ((m = pending.match(/^([\s\S]*?(?:[.!?…।؟۔](?=\s)|[。！？]))(\s*)/))) {
           speak(m[1]);
           pending = pending.slice(m[0].length);
         }
@@ -1137,11 +1142,11 @@ export function UltronPage() {
       say({ role: 'ultron', text: shown });
       spokenRef.current = shown;
       go('speaking');
-      for (const part of shown.match(/[^.!?…।]+[.!?…।]*\s*/g) || [shown]) {
+      for (const part of shown.match(/[^.!?…।؟۔。！？]+[.!?…।؟۔。！？]*\s*/g) || [shown]) {
         if (runId !== runIdRef.current) return;
         if (s.engine !== 'browser') {
           const blob = await (s.engine === 'ultron'
-            ? ultronSpeech(part)
+            ? ultronSpeech(part, settingsRef.current.lang)
             : synthesizeSpeech(part, { voiceId: s.kokoroVoice, speed: s.rate })).catch(() => null);
           if (blob) await playKokoro(blob, runId);
           else await playBrowser(part, runId);
@@ -2123,12 +2128,16 @@ export function UltronPage() {
 
             <label>
               Language you speak
-              <select value={settings.lang} onChange={(e) => update({ lang: e.target.value as Settings['lang'] })}>
+              <select value={settings.lang} onChange={(e) => update({ lang: e.target.value })}>
                 <option value="en-IN">English (India)</option>
                 <option value="en-GB">English (UK)</option>
                 <option value="en-US">English (US)</option>
                 <option value="hi-IN">Hindi (Ultron replies in Hindi)</option>
-                <option value="pt-BR">Português (Brasil)</option>
+                {LANGUAGES.map((l) => (
+                  <option key={l.tag} value={l.tag}>
+                    {l.native} ({l.name})
+                  </option>
+                ))}
               </select>
             </label>
 

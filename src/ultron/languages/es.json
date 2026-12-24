@@ -1,0 +1,12 @@
+{
+  "code": "es",
+  "name": "Spanish",
+  "native_name": "Español",
+  "script": "",
+  "tts_voice": "es-ES-AlvaroNeural",
+  "send": "enviar|publicar|responder|comprar|pagar|pedido|transferir|compartir",
+  "delete": "eliminar|borrar|suprimir|instalar|desinstalar|formatear|cerrar sesión|reiniciar|apagar|permitir|aceptar",
+  "search": "buscar|búsqueda",
+  "password": "contraseña|clave",
+  "checked_by": ""
+}

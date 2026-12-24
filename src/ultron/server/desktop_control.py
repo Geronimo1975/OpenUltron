@@ -23,6 +23,8 @@ from typing import Any, NamedTuple
 
 import psutil
 
+from ultron import languages
+
 TOOLS = [
     {
         "type": "function",
@@ -142,6 +144,19 @@ _OUTBOUND = re.compile(
     re.I,
 )
 _SEARCH_BOX = re.compile(r"search|address|find|filter|url|go to", re.I)
+
+
+# The user's apps may be in any language: the packs' own words count as well.
+def _is_risky(name: str) -> bool:
+    return bool(_RISKY.search(name) or languages.guard("send", "delete").search(name))
+
+
+def _is_outbound(name: str) -> bool:
+    return bool(_OUTBOUND.search(name) or languages.guard("send").search(name))
+
+
+def _is_search(name: str) -> bool:
+    return bool(_SEARCH_BOX.search(name) or languages.guard("search").search(name))
 
 
 # Spellings press() treats as the same key, so the approval check sees them too.
@@ -812,7 +827,7 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
         "double": bool(args.get("double")),
         "right": bool(args.get("right")),
     }
-    if _RISKY.search(target):
+    if _is_risky(target):
         return {
             "confirm": f"I'm about to click “{target}” in {win.Name}. That may delete, send, buy, "
             "install or change something. Say yes to click it, or cancel.",
@@ -877,7 +892,7 @@ def _enter_sends(win: Any) -> str:
     if f is None or f.ControlTypeName not in ("EditControl", "DocumentControl"):
         return ""
     name = (f.Name or "").strip()
-    if _SEARCH_BOX.search(name):
+    if _is_search(name):
         return ""
     if win.ClassName == "Chrome_WidgetWin_1":  # a browser
         # The page itself has focus (its document is named after the page title):
@@ -889,7 +904,7 @@ def _enter_sends(win: Any) -> str:
         (
             e.name
             for e in _snapshot(win)
-            if e.type not in _TEXT_BOXES and _OUTBOUND.search(e.name)
+            if e.type not in _TEXT_BOXES and _is_outbound(e.name)
         ),
         "",
     )
@@ -956,7 +971,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 "right": bool(args.get("right")),
             }
             # A text box named "Post body" only takes typing; buttons and links act.
-            if ctrl.type not in _TEXT_BOXES and _RISKY.search(ctrl.name or target):
+            if ctrl.type not in _TEXT_BOXES and _is_risky(ctrl.name or target):
                 return {
                     "confirm": f"I'm about to click “{ctrl.name}” in {win.Name}. That may delete, send, buy, install "
                     "or change something. Say yes to click it, or cancel.",
@@ -974,7 +989,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 str(args.get("text", ""))[:2000],
                 str(args.get("field", "") or "").strip(),
             )
-            if re.search(r"pass(word|code)|\bpin\b|otp|cvv|card number", field, re.I):
+            if re.search(
+                r"pass(word|code)|\bpin\b|otp|cvv|card number", field, re.I
+            ) or languages.guard("password").search(field):
                 return "I don't type passwords, PINs, codes or card numbers. Please type that yourself."
             if args.get("id") is not None:
                 ctrl, why = _numbered(win, args["id"])

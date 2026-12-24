@@ -15,25 +15,22 @@ import threading
 
 import numpy as np
 
+from ultron import languages
+
 VOICE = os.environ.get("ULTRON_VOICE", "en-US-ChristopherNeural")
 PITCH = os.environ.get("ULTRON_PITCH", "-12Hz")
 RATE = os.environ.get("ULTRON_RATE", "-6%")
 # Hindi (Devanagari) read by an English voice comes out mangled: it gets a Hindi voice.
-HINDI_VOICE = os.environ.get("ULTRON_HINDI_VOICE", "hi-IN-MadhurNeural")
+HINDI_VOICE = os.environ.get("ULTRON_HINDI_VOICE", languages.get("hi")["tts_voice"])
 # Hindi in Latin letters ("haan sir, koi aur baat") too: the model often writes it that
 # way, and the Hindi voice reads it far better (Whisper check: 0.97 vs 0.78 match).
 # ponytail: a word list, not a language model; grow it from what Ultron actually says.
-_HINGLISH = set(
-    "hai hain tha thi nahi nahin kya kyun kyon haan aur toh bhi abhi kuch koi baat kar karo "
-    "karna karenge karunga raha rahi rahe gaya gayi bolo batao theek thik accha acha aap tum "
-    "mujhe aapka aapki aapko kaise kaisa kab kahan yeh woh mein ka ki ke ko se ne lekin "
-    "kyunki bahut zyada thoda thodi chahiye sakta sakte hoga hogi baad pehle aaj kal".split()
-)
+_HINGLISH = set(languages.get("hi")["latin_words"])
 
 
 def is_hindi(text: str) -> bool:
     """Devanagari, or mostly Hindi words written in Latin letters."""
-    if re.search("[\u0900-\u097f]", text):
+    if re.search(languages.get("hi")["script"], text):
         return True
     words = re.findall(r"[a-z]+", text.lower())
     hits = sum(w in _HINGLISH for w in words)
@@ -80,7 +77,25 @@ def warm() -> None:
     threading.Thread(target=load, name="ultron-voice-warm", daemon=True).start()
 
 
-def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
+def voice_for(text: str, voice: str | None = None, lang: str = "") -> str:
+    """The voice that can say *text*: one of its own language, else the chosen one.
+    *lang* is the language the user picked (default: ULTRON_STT_LANGUAGE)."""
+    pack = languages.chosen(lang or os.environ.get("ULTRON_STT_LANGUAGE", ""))
+    if pack and pack["code"] != "hi":
+        if voice or "ULTRON_VOICE" in os.environ:
+            return voice or VOICE
+        written = languages.of_script(text)
+        if not written or (pack["script"] and re.search(pack["script"], text, re.I)):
+            return pack["tts_voice"]
+    if is_hindi(text):
+        return HINDI_VOICE
+    written = languages.of_script(text)
+    return written["tts_voice"] if written else voice or VOICE
+
+
+def synth(
+    text: str, voice: str | None = None, lang: str = ""
+) -> tuple[np.ndarray, int]:
     """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet (Edge TTS)."""
     import edge_tts
     import soundfile as sf
@@ -89,7 +104,7 @@ def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
         buf = b""
         async for chunk in edge_tts.Communicate(
             text,
-            HINDI_VOICE if is_hindi(text) else voice or VOICE,
+            voice_for(text, voice, lang),
             rate=RATE,
             pitch=PITCH,
         ).stream():
