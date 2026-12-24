@@ -12,8 +12,6 @@ def test_open_website_does_not_reopen_the_same_site(monkeypatch):
     monkeypatch.setattr(pc_control.webbrowser, "open", opened.append)
     monkeypatch.setattr(pc_control, "_OPENED", {})
     monkeypatch.setattr(pc_control, "_showing", lambda site: False)
-    # Don't look at (or switch) the real browser's tabs on the PC running the test.
-    monkeypatch.setattr(pc_control, "_switch_to_tab", lambda site: False)
     said = "open github.com"
     assert (
         pc_control.run("open_website", {"url_or_search": "github.com"}, said)
@@ -77,7 +75,7 @@ def test_brain_falls_back_to_the_combo_when_its_model_fails(monkeypatch):
     asked = []
 
     @contextlib.contextmanager
-    def fake_stream(method, url, json, timeout, headers=None):
+    def fake_stream(method, url, json, timeout):
         asked.append(json["model"])
         if json["model"] == "some/other-model":
             raise b.httpx.ConnectError("down")

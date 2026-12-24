@@ -19,7 +19,6 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as w
 import functools
-import math
 import re
 import sys
 import time
@@ -123,7 +122,7 @@ NAMES = {t["function"]["name"] for t in TOOLS}
 
 _RISKY = re.compile(
     r"\b(delete|remove|erase|format|uninstall|install|send|post|publish|submit|buy|pay|purchase|order|"
-    r"transfer|empty (recycle|trash|bin)|move to (trash|bin)|reset|sign out|log ?out|shut ?down|restart|turn off|allow|grant|accept|agree)\b"
+    r"transfer|empty recycle|reset|sign out|log ?out|shut ?down|restart|turn off|allow|grant|accept|agree)\b"
     r"|^close( tab| window)?$",  # the browser's own Close shuts every tab
     re.I,
 )
@@ -547,33 +546,8 @@ def _automated(pid: int) -> bool:
         return False
 
 
-def _windows(exes: set[str]) -> list[int]:
-    """The user's visible, not minimised windows of these programs (not Ultron's own)."""
-    out: list[int] = []
-
-    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
-    def each(hwnd: int, _lp: int) -> bool:
-        if (
-            _user32.IsWindowVisible(hwnd)
-            and not _user32.IsIconic(hwnd)
-            and _user32.GetWindowTextLengthW(hwnd)
-        ):
-            pid = w.DWORD()
-            _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            try:
-                exe = psutil.Process(pid.value).name().lower().removesuffix(".exe")
-            except psutil.Error:
-                return True
-            if exe in exes and not _automated(pid.value):
-                out.append(hwnd)
-        return True
-
-    _user32.EnumWindows(each, 0)
-    return out
-
-
-def _find_hwnd(want: str, alias: str, min_rank: int = 1) -> int | None:
-    cached = _HWNDS.get(want) if min_rank == 1 else None
+def _find_hwnd(want: str, alias: str) -> int | None:
+    cached = _HWNDS.get(want)
     if cached and _user32.IsWindow(cached) and _user32.IsWindowVisible(cached):
         return cached
     fg = _user32.GetForegroundWindow()
@@ -755,50 +729,6 @@ def _snapshot(win: Any, fresh: bool = False, unnamed: bool = False) -> list[_El]
     return els
 
 
-def _texts(win: Any, limit: int = 15) -> list[str]:
-    """Short text the window shows (Calculator's "Display is 42", a dialog's message):
-    the controls list only has things to click, so results would be invisible."""
-    auto = _auto()
-
-    if (
-        win.ClassName == "Chrome_WidgetWin_1"
-    ):  # a browser page: the browser tools read it
-        return []
-    out: list[str] = []
-    # ponytail: an uncached walk, capped at 400 controls; cache it if big windows lag
-    for n, (c, _depth) in enumerate(auto.WalkControl(win, maxDepth=15)):
-        if n > 400 or len(out) >= limit:
-            break
-        name = (c.Name or "").strip()
-        if (
-            c.ControlTypeName == "TextControl"
-            and len(name) <= 120
-            and any(ch.isalnum() for ch in name)  # not an icon glyph
-            and name not in out
-        ):
-            out.append(name)
-    return out
-
-
-if _MAC:  # the same names, through the Mac's Accessibility system
-    from ultron.server.mac_desktop import (  # noqa: F811
-        _cant_look,
-        _click,
-        _find_hwnd,
-        _focused,
-        _move,
-        _pointer,
-        _screen_size,
-        _snapshot,
-        _texts,
-        _type_char,
-        _window,
-        _windows,
-        focus,
-        press,
-    )
-
-
 def _elements(win: Any, limit: int = 120) -> list[_El]:
     return _snapshot(win, fresh=True)[:limit]
 
@@ -853,7 +783,7 @@ def _locate(win: Any, target: str) -> tuple[int, int] | None:
     from ultron.server import vision_mode
 
     r = win.BoundingRectangle
-    sw, sh = _screen_size()
+    sw, sh = _user32.GetSystemMetrics(0), _user32.GetSystemMetrics(1)
     box = (max(r.left, 0), max(r.top, 0), min(r.right, sw), min(r.bottom, sh))
     marks = [
         e for e in _snapshot(win, fresh=True, unnamed=True) if e.type != "Heading"
@@ -861,12 +791,8 @@ def _locate(win: Any, target: str) -> tuple[int, int] | None:
     focus(
         win.NativeWindowHandle
     )  # the picture is of the screen: another app may cover it
-    CURSOR["hidden"] = True  # Pilot's cursor must not be in the picture
     time.sleep(0.3)
-    try:
-        img = ImageGrab.grab(bbox=box).convert("RGB")
-    finally:
-        CURSOR["hidden"] = False
+    img = ImageGrab.grab(bbox=box).convert("RGB")
     draw, font = ImageDraw.Draw(img), ImageFont.load_default(size=15)
     for n, e in enumerate(marks, 1):
         # in the control's top-left corner: a tag on its centre hid small icons (the
@@ -901,8 +827,6 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
         return "Say what to click."
     if any(e.password for e in _snapshot(win, fresh=True)):
         return "A password field is on screen, so I won't send a picture of it. Click it yourself."
-    if why := _cant_look():
-        return why
     at = _locate(win, target)
     if at is None:
         return f"I looked but couldn't see “{target}” in {win.Name}."
@@ -913,7 +837,7 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
         "double": bool(args.get("double")),
         "right": bool(args.get("right")),
     }
-    if _is_risky(target):
+    if _RISKY.search(target):
         return {
             "confirm": f"I'm about to click “{target}” in {win.Name}. That may delete, send, buy, "
             "install or change something. Say yes to click it, or cancel.",
@@ -935,7 +859,7 @@ def _dialogs(win: Any) -> set[str]:
 
 def shown_name(app: str, n: Any) -> str:
     """The name of item #n as last listed for *app* (for logs and tests)."""
-    auto = _auto()
+    import uiautomation as auto
 
     with auto.UIAutomationInitializerInThread():
         win = _window(app)
@@ -1029,10 +953,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if name == "desktop_elements":
             shown = _SHOWN[win.NativeWindowHandle] = _elements(win)
             items = [f"#{i} {e.type} {e.name[:60]}" for i, e in enumerate(shown, 1)]
-            page = {"window": win.Name, "elements": items}
-            if texts := _texts(win):
-                page["text"] = texts
-            return {"page": page}  # untrusted, like a web page
+            return {
+                "page": {"window": win.Name, "elements": items}
+            }  # untrusted, like a web page
 
         if name == "desktop_click":
             if args.get("id") is not None:
@@ -1062,7 +985,6 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     "action": "click",
                     "args": payload,
                 }
-            aim(ctrl)
             return execute("click", {**payload, "at": [ctrl.x, ctrl.y]})  # this one
 
         if name == "desktop_point":
@@ -1141,9 +1063,7 @@ def execute(action: str, args: dict[str, Any]) -> str:
                 ctrl = _find(win, args["name"])
             if ctrl is None:
                 return f"“{args['name']}” is no longer there."
-            # Pilot mode (GLIDE) reads the screen again itself: no checking here,
-            # which took ~0.8 s a click.
-            before = [] if GLIDE else [e.name for e in _snapshot(win)]
+            before = [e.name for e in _snapshot(win)]
             dialogs = _dialogs(win)
             focus(win.NativeWindowHandle)
             click_at(
@@ -1155,8 +1075,7 @@ def execute(action: str, args: dict[str, Any]) -> str:
             # Say whether it worked, so the brain doesn't report "done" on a click
             # that did nothing. Look a few times: GitHub swaps pages after ~1-2 s.
             # ponytail: a page slower than 2.5 s reads as unchanged.
-            changed = False
-            for _ in range(0 if GLIDE else 5):
+            for _ in range(5):
                 time.sleep(0.5)
                 changed = [e.name for e in _snapshot(win, fresh=True)] != before
                 if changed:
@@ -1167,8 +1086,6 @@ def execute(action: str, args: dict[str, Any]) -> str:
                     f"Clicked “{ctrl.name}”; a window “{sorted(new)[0]}” opened over the page. If "
                     "the user didn't ask for that, close it with desktop_keys esc."
                 )
-            if GLIDE:
-                return f"Clicked “{ctrl.name}” in {win.Name}."
             return f"Clicked “{ctrl.name}” in {win.Name}" + (
                 "; the page changed. If that was all the user asked, stop and say so."
                 if changed

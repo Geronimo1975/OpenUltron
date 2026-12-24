@@ -36,61 +36,12 @@ from ultron.server.ultron_safety import log_action, recent_actions, redact
 
 logger = logging.getLogger(__name__)
 
-OMNIROUTE = normalize_openai_base_url(
-    os.environ.get("OMNIROUTE_URL", "http://127.0.0.1:20128")
-)
-CLOUD_MODEL = (
-    os.environ.get("ULTRON_CLOUD_MODEL")
-    or os.environ.get("OMNIROUTE_MODEL")
-    or "ultron-free"
-)
+OMNIROUTE = os.environ.get("OMNIROUTE_URL", "http://127.0.0.1:20128").rstrip("/")
+CLOUD_MODEL = "ultron-free"
 # The brain that picks tools; another model here falls back to the combo when it fails.
 # ponytail: measured 2026-12-15 on replayed real requests: Nemotron Super only *said* it
 # was acting, MiniMax M3.1 acted right but took ~60 s a command. The combo stays.
 BRAIN_MODEL = os.environ.get("ULTRON_BRAIN_MODEL", CLOUD_MODEL)
-# Any OpenAI-compatible provider instead of OmniRoute: ULTRON_PROVIDER=gemini and its
-# key in ~/.openjarvis/cloud-keys.env (ULTRON_BRAIN_MODEL picks another model).
-# ponytail: one provider at a time; failover across providers is OmniRoute's job (#50).
-PROVIDERS = {  # name: (OpenAI-compatible base URL, key name, default model)
-    # Defaults checked 2026-12-16; models come and go, so ULTRON_BRAIN_MODEL overrides.
-    "openai": ("https://api.openai.com/v1", "OPENAI_API_KEY", "gpt-6-luna"),
-    "gemini": (
-        "https://generativelanguage.googleapis.com/v1beta/openai",
-        "GEMINI_API_KEY",
-        "gemini-3.8-flash",
-    ),
-    "claude": ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY", "claude-haiku-5-5"),
-    "glm": ("https://api.z.ai/api/paas/v4", "ZAI_API_KEY", "glm-5.3-flash"),
-    "deepseek": ("https://api.deepseek.com/v1", "DEEPSEEK_API_KEY", "deepseek-chat"),
-    "openrouter": (
-        "https://openrouter.ai/api/v1",
-        "OPENROUTER_API_KEY",
-        "nvidia/nemotron-3.5-lightning:free",
-    ),
-    "nvidia": (
-        "https://integrate.api.nvidia.com/v1",
-        "NVIDIA_API_KEY",
-        "nvidia/nemotron-3.5-lightning-30b-a3b",
-    ),
-    "custom": ("", "ULTRON_API_KEY", ""),  # any other: set ULTRON_API_BASE too
-}
-
-
-def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
-    """(chat URL, headers, model): OmniRoute, or the provider ULTRON_PROVIDER names."""
-    name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
-    if name not in PROVIDERS:
-        return f"{OMNIROUTE}/v1/chat/completions", {}, model
-    from ultron.server.cloud_router import _load_keys
-
-    base, key_name, default = PROVIDERS[name]
-    base = os.environ.get("ULTRON_API_BASE", base).rstrip("/")
-    key = os.environ.get(key_name) or _load_keys().get(key_name, "")
-    if model == CLOUD_MODEL:  # OmniRoute's combo name means nothing to a provider
-        model = default
-    return f"{base}/chat/completions", {"Authorization": f"Bearer {key}"}, model
-
-
 LOCAL_URL = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
 LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
 
@@ -101,20 +52,19 @@ _YES = re.compile(
     r"((please|sir|ultron)[\s.!,]*){0,2}$",
     re.I,
 )
-_NO = re.compile(rf"^\s*({languages.phrases('no')})\b", re.I)
-_YES_AND = re.compile(rf"^\s*({languages.phrases('yes_and')})\b[\s,.!]*(.*)$", re.I)
-_YES_FILLER = set("the it that this please now app ultron sir and".split())
-_UNSURE = set(
-    "no not don dont cancel stop wait but instead keep nahi mat nao nein nicht non".split()
+_NO = re.compile(r"^\s*(no|nope|nah|cancel|stop|don'?t|mat|nahi|rehne do)\b", re.I)
+_YES_AND = re.compile(
+    r"^\s*(yes|yeah|yep|ok(ay)?|sure|go ahead|haan?)\b[\s,.!]*(.*)$", re.I
 )
+_YES_FILLER = set("the it that this please now app ultron sir and".split())
+_UNSURE = set("no not don dont cancel stop wait but instead keep".split())
 
 
 def _restates(said: str, question: str) -> bool:
     """A yes that only repeats the pending action ("yes, close the calculator"):
     every other word is in the question Ultron asked, and none takes it back."""
     m = _YES_AND.match(said)
-    # Only a-z is compared below, so "yes नहीं" or "ok, não" would lose its no.
-    if not m or not m[3].isascii():
+    if not m:
         return False
     words = set(re.findall(r"[a-z]+", m[3].lower())) - _YES_FILLER
     asked = re.findall(r"[a-z]+", question.lower())
@@ -456,12 +406,17 @@ def web_search(query: str) -> list[dict[str, str]]:
 _GUARD_INTRO = (
     "You have tools for live data (get_weather, web_search), Gmail (check_email, draft_email) and "
     "the user's PC app usage (app_usage), and PC control (open_app, open_website, system_status, close_app, "
-    "clean_temp_files, startup_apps, set_startup_app), and Ultron's own browser (browser_open, browser_read, "
-    "browser_click, browser_type, browser_key, browser_devtools) for clicking and typing on websites. "
+    "clean_temp_files, startup_apps, set_startup_app), and Ultron's own separate browser (browser_open, "
+    "browser_read, browser_click, browser_type, browser_key, browser_devtools), only when the user asks for "
+    "Ultron's browser. "
 )
 _GUARD_DESKTOP = (
-    "For any desktop app or a browser's own pop-ups/prompts, use desktop_elements then desktop_click "
-    "(real mouse), desktop_type and desktop_keys (real keyboard). "
+    "For any desktop app, a page in the user's own browser (Edge/Chrome, e.g. after open_website) "
+    "or a browser's own pop-ups/prompts, use desktop_elements then desktop_click "
+    "(real mouse), desktop_type and desktop_keys (real keyboard): so you CAN see and use the user's own "
+    "Edge/Chrome, signed in as them; never say you can't. Never say something isn't on the "
+    "screen before looking with desktop_elements in this turn. If what the user named isn't "
+    "there, say so in one sentence and stop: don't press keys, go back or search to hunt for it. "
 )
 _GUARD_CORE_TOOLS = (
     "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
@@ -475,6 +430,15 @@ _GUARD_BUGBOUNTY = (
     "the tools refuse anything out of scope, and you never submit a report automatically. "
 )
 _GUARD_OUTRO = (
+    "You can change your own code: when the user wants something added, changed or fixed in "
+    "Ultron itself (a button, the desktop app, the HUD, your voice, your tools, how you behave), "
+    "call self_dev action=start with their request; never say you can't change yourself. "
+    "Extra wishes for a change already started go in self_dev action=note. Every change "
+    "already follows ponytail and the Karpathy guidelines (minimal, surgical). After a "
+    "self_dev call, say what it returned in one or two sentences: no other offers, and "
+    "never claim you did something no tool did. "
+    "self_dev also runs your self test (action=test) and a PC + Ultron health check "
+    "(action=syscheck). To restart yourself the user says 'restart yourself'. "
     "Use them to actually do what the user asks, doing every step the user listed in order "
     "(e.g. 'open X and press F12' = browser_open X, then browser_devtools once). "
     "Never claim an app, window or page is or isn't open without checking with a tool first. "
@@ -496,8 +460,10 @@ def _env_disabled(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def desktop_control_enabled() -> bool:
-    return not _env_disabled("ULTRON_DISABLE_DESKTOP_CONTROL")
+def desktop_control_enabled() -> bool:  # Windows only (UI Automation)
+    return sys.platform == "win32" and not _env_disabled(
+        "ULTRON_DISABLE_DESKTOP_CONTROL"
+    )
 
 
 def _bugbounty_enabled() -> bool:
@@ -522,10 +488,17 @@ def _modules() -> tuple[Any, ...]:
         assistant_tools,
         browser_control,
         pc_control,
+        self_dev,
         sentinel_mode,
     )
 
-    modules: list[Any] = [pc_control, browser_control, assistant_tools, sentinel_mode]
+    modules: list[Any] = [
+        pc_control,
+        browser_control,
+        assistant_tools,
+        sentinel_mode,
+        self_dev,
+    ]
     if desktop_control_enabled():
         from ultron.server import desktop_control
 
@@ -555,27 +528,16 @@ def persona(text: str) -> str:
 # The model that answered last and how fast (first word), for the HUD's System card.
 _BRAIN: dict[str, Any] = {"model": "", "ms": 0}
 _STARTED = time.time()
-# Skip repeated connect waits on a dead local OmniRoute port for a short window.
-_OMNIROUTE_DOWN_UNTIL = 0.0
 
 
-def _local_payload(messages: list[dict[str, Any]], *, stream: bool) -> dict[str, Any]:
-    return {
-        "model": LOCAL_MODEL,
-        "messages": [
-            {"role": m["role"], "content": m.get("content") or ""}
-            for m in messages
-            if m.get("role") != "tool"
-        ],
-        "stream": stream,
-        # Qwen3.5 spends 20-30s thinking silently on CPU unless think=False;
-        # native /api/chat also honors num_ctx and num_predict.
-        "think": False,
-        "options": {
-            "num_ctx": _int_env("ULTRON_NUM_CTX", 8192),
-            # Cap at 300 tokens (down from cloud max_tokens=700) to bound CPU
-            # decode latency on qwen3.5:2b; ULTRON_LOCAL_MAX_TOKENS overrides.
-            "num_predict": _int_env("ULTRON_LOCAL_MAX_TOKENS", 300),
+def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
+    t = time.time()
+    r = httpx.post(
+        f"{LOCAL_URL}/v1/chat/completions",
+        json={
+            "model": LOCAL_MODEL,
+            "messages": [m for m in messages if m.get("role") != "tool"],
+            "max_tokens": 700,
         },
     }
 
@@ -597,40 +559,7 @@ def _local(messages: list[dict[str, Any]]) -> dict[str, Any]:
     )
     r.raise_for_status()
     _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
-    content = (r.json().get("message") or {}).get("content") or ""
-    return {"role": "assistant", "content": content}
-
-
-def _local_stream(messages: list[dict[str, Any]]):
-    """Stream tokens from Ollama's native /api/chat so speech starts fast."""
-    content, t = "", time.time()
-    marked = False
-    with httpx.stream(
-        "POST",
-        f"{LOCAL_URL}/api/chat",
-        json=_local_payload(messages, stream=True),
-        timeout=httpx.Timeout(120, connect=2.0, read=60),
-    ) as r:
-        r.raise_for_status()
-        for line in r.iter_lines():
-            if not line.strip():
-                continue
-            try:
-                chunk = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            delta = (chunk.get("message") or {}).get("content") or ""
-            if delta:
-                if not marked:
-                    _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
-                    marked = True
-                content += delta
-                yield delta
-            if chunk.get("done"):
-                break
-    if not marked:
-        _BRAIN.update(model=LOCAL_MODEL, ms=int((time.time() - t) * 1000))
-    return {"role": "assistant", "content": content}
+    return r.json()["choices"][0]["message"]
 
 
 def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
@@ -643,10 +572,8 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
         body["tools"] = _tools()
     try:
         t = time.time()
-        r = httpx.post(url, json=body, headers=headers, timeout=60)
+        r = httpx.post(f"{OMNIROUTE}/v1/chat/completions", json=body, timeout=60)
         r.raise_for_status()
-        if not headers and url == f"{OMNIROUTE}/v1/chat/completions":
-            _OMNIROUTE_DOWN_UNTIL = 0.0
         data = r.json()
         _BRAIN.update(model=data.get("model", ""), ms=int((time.time() - t) * 1000))
         return data["choices"][0]["message"]
@@ -671,9 +598,8 @@ def _chat_stream(  # -> Generator[str, None, dict]
 ):
     """Streamed completion with tools: yields text deltas, returns the full
     message (content + tool_calls). The combo, then the local model, if it fails first."""
-    url, headers, model_id = _endpoint(model)
     body = {
-        "model": model_id,
+        "model": model,
         "messages": messages,
         "max_tokens": 2000 if effort else 700,  # thinking counts toward the limit
         "reasoning_effort": effort or os.environ.get("ULTRON_BRAIN_EFFORT", "none"),
@@ -683,17 +609,12 @@ def _chat_stream(  # -> Generator[str, None, dict]
         "stream": True,
         "tools": _tools(own_browser),
     }
-    if headers:  # a provider directly: some reject reasoning_effort
-        body.pop("reasoning_effort")
-        if "api.openai.com" in url:  # OpenAI's GPT-6 models refuse a temperature
-            body.pop("temperature")
     content, calls, t = "", {}, time.time()
     try:
         with httpx.stream(
             "POST",
-            url,
+            f"{OMNIROUTE}/v1/chat/completions",
             json=body,
-            headers=headers,
             timeout=httpx.Timeout(60, read=20),  # a stalled model hands over sooner
         ) as r:
             r.raise_for_status()
@@ -740,12 +661,6 @@ def _chat_stream(  # -> Generator[str, None, dict]
         if model != CLOUD_MODEL:
             logger.warning("Brain %s failed (%s); using %s", model, exc, CLOUD_MODEL)
             return (yield from _chat_stream(messages, own_browser, CLOUD_MODEL, effort))
-        if (
-            not headers
-            and url == f"{OMNIROUTE}/v1/chat/completions"
-            and isinstance(exc, httpx.ConnectError)
-        ):
-            _OMNIROUTE_DOWN_UNTIL = time.monotonic() + 30.0
         logger.warning(
             "Cloud brain stream failed (%s); using local %s without tools",
             exc,
@@ -961,7 +876,7 @@ def _announce(d: dict[str, Any]) -> str:
 def _approved(conv: str, draft: dict[str, Any], last: str) -> str | None:
     """Handle a pending draft/action. Returns the reply, or None to continue normally."""
     if draft.get("kind") == "pc":
-        if _YES.match(last):
+        if _YES.match(last) or _restates(last, draft.get("say", "")):
             mod_name = draft.get("mod", "ultron.server.pc_control")
             mod = next((m for m in _modules() if m.__name__ == mod_name), None)
             if mod is None:
@@ -1135,22 +1050,6 @@ def _pilot(on: bool) -> str:
 
 
 _INSTANT: list[tuple[re.Pattern[str], Any]] = [
-    (
-        re.compile(
-            r"(please )?(exit|close|stop|end|leave|turn off|switch off|quit) "
-            r"(the )?pilot( mode)?( please)?[.!]?",
-            re.I,
-        ),
-        lambda m: _pilot(False),
-    ),
-    (
-        re.compile(
-            r"(please )?((open|start|turn on|switch to|go to|enter) )?(the )?"
-            r"pilot mode( on)?( please)?[.!]?",
-            re.I,
-        ),
-        lambda m: _pilot(True),
-    ),
     (
         re.compile(
             r"(please )?(exit|close|stop|end|leave|turn off|switch off) "
@@ -1639,7 +1538,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     )
     guard = {
         "role": "system",
-        "content": f"{_guard_prompt()}{memory} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}.",
+        "content": f"{_guard_prompt()}{memory}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}.",
     }
     said_before = [
         m["content"]
@@ -1899,8 +1798,6 @@ class _ReplyRequest(BaseModel):
     events: bool = False
     # Vision mode: one webcam frame (JPEG data URL) to answer about. Never stored.
     image: str | None = Field(None, max_length=3_000_000)
-    # Heard rather than typed: answering a pending action then needs a voice match.
-    spoken: bool = False
 
 
 # A status frame in the reply stream: ASCII record separator, one JSON line.
@@ -1996,9 +1893,6 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
         from ultron.server import assistant_tools
 
         said = ""  # each sentence is remembered as soon as it's complete
-        if _unverified_spoken_reply(req.conversation_id, req.spoken, req.messages):
-            yield _UNVERIFIED
-            return
         try:
             messages = req.messages
             from ultron.server import vision_mode
@@ -2086,6 +1980,14 @@ def ultron_bugbounty(request: Request) -> dict[str, Any]:
     return bugbounty.summary()
 
 
+@ultron_router.post("/v1/ultron/vision")
+def ultron_vision(request: Request, on: bool, mini: bool = False) -> dict[str, Any]:
+    """The HUD reports vision mode, and whether its window should float small (desktop app)."""
+    _check(request)
+    _VISION.update(on=on, mini=on and mini)
+    return {"on": _VISION["on"], "mini": _VISION["mini"]}
+
+
 @ultron_router.post("/v1/ultron/sentinel")
 def ultron_sentinel(request: Request, on: bool = True) -> dict[str, Any]:
     """Settings switch between the orb and the humanoid Sentinel look."""
@@ -2094,6 +1996,298 @@ def ultron_sentinel(request: Request, on: bool = True) -> dict[str, Any]:
 
     sentinel_mode.set_look("humanoid" if on else "orb")
     return sentinel_mode.presence()
+
+
+def machine_stats(sample: float | None = None) -> dict[str, Any]:
+    """CPU, RAM, GPU (NVIDIA), the brain's model and speed, and uptime."""
+    import shutil
+    import subprocess
+
+    import psutil
+
+    mem = psutil.virtual_memory()
+    out: dict[str, Any] = {
+        "cpu": psutil.cpu_percent(sample),
+        "ram_used": round(mem.used / 2**30, 1),
+        "ram_total": round(mem.total / 2**30, 1),
+        "model": _BRAIN["model"],
+        "reply_ms": _BRAIN["ms"],
+        "uptime_s": int(time.time() - _STARTED),
+    }
+    if smi := shutil.which("nvidia-smi"):  # NVIDIA only; others just show no GPU row
+        try:
+            q = "name,utilization.gpu,memory.used,memory.total"
+            line = subprocess.run(
+                [smi, f"--query-gpu={q}", "--format=csv,noheader,nounits"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            ).stdout.splitlines()[0]
+            name, util, used, total = (x.strip() for x in line.split(","))
+            out["gpu"] = {
+                "name": name.replace("NVIDIA GeForce ", ""),
+                "util": float(util),
+                "vram_used": round(float(used) / 1024, 1),
+                "vram_total": round(float(total) / 1024, 1),
+            }
+        except (OSError, IndexError, ValueError, subprocess.SubprocessError):
+            pass
+    return out
+
+
+@ultron_router.get("/v1/ultron/stats")
+def ultron_stats(request: Request) -> dict[str, Any]:
+    """Live stats plus the self test and system check, for the HUD. Read-only."""
+    _check(request)
+    from ultron.server import self_dev
+
+    return {
+        **machine_stats(),
+        **self_dev.board(),
+        "activity": self_dev.activity(),
+        "actions": recent_actions(5),  # already redacted when logged
+    }
+
+
+@ultron_router.get("/v1/ultron/selfdev")
+def ultron_selfdev(request: Request) -> dict[str, Any]:
+    """The current self-dev job (experimental): request, state, plan, checks."""
+    _check(request)
+    from ultron.server import self_dev
+
+    return self_dev.status()
+
+
+@ultron_router.get("/v1/ultron/voice")
+def ultron_voice(request: Request) -> dict[str, Any]:
+    """Voice ID state for the setup screen: learned yet, and the lines to read."""
+    _check(request)
+    from ultron import voice_id
+
+    return {"enrolled": voice_id.PRINT.exists(), "lines": voice_id.LINES}
+
+
+@ultron_router.post("/v1/ultron/voice")
+async def ultron_voice_learn(request: Request) -> dict[str, Any]:
+    """Learn the owner's voice from the recorded lines (multipart, one file each)."""
+    _check(request)
+    import asyncio
+    import io
+
+    from faster_whisper.audio import decode_audio
+
+    from ultron import voice_id
+
+    form = await request.form()
+    files = [f for f in form.values() if hasattr(f, "read")][:5]
+    clips = []
+    for f in files:
+        data = await f.read()
+        if len(data) > 5_000_000:
+            raise HTTPException(status_code=413, detail="Recording too long")
+        clips.append(await asyncio.to_thread(decode_audio, io.BytesIO(data)))
+    short = sum(len(c) < voice_id.SR * 1.5 for c in clips)
+    if len(clips) < 3 or short:
+        raise HTTPException(
+            status_code=400, detail="Need 3 recordings of at least 1.5 seconds"
+        )
+    if not await asyncio.to_thread(voice_id.ensure_model):
+        raise HTTPException(status_code=503, detail="Voice model unavailable")
+    await asyncio.to_thread(voice_id.enroll, clips)
+    return {"enrolled": True}
+
+
+@ultron_router.post("/v1/ultron/voice/check")
+async def ultron_voice_check(request: Request, rate: int = 16000) -> dict[str, Any]:
+    """Is this the owner talking? Body: raw 16-bit mono PCM at `rate` Hz (no decoding,
+    so it's fast: the window checks each sentence its browser ears heard)."""
+    _check(request)
+    import asyncio
+
+    import numpy as np
+
+    from ultron import voice_id
+
+    if not voice_id.active():
+        return {"owner": True, "score": None}
+    if not 8000 <= rate <= 96000:
+        raise HTTPException(
+            status_code=400, detail="Sample rate must be between 8000 and 96000 Hz"
+        )
+
+    max_bytes = rate * 2 * 30  # 16-bit mono PCM, at most 30 seconds
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                raise HTTPException(status_code=413, detail="Clip too long")
+        except ValueError:
+            raise HTTPException(
+                status_code=400, detail="Invalid Content-Length"
+            ) from None
+
+    # Do not call request.body(): it buffers the entire upload before a size
+    # check, allowing an oversized request to consume unbounded memory.
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > max_bytes:
+            raise HTTPException(status_code=413, detail="Clip too long")
+        body.extend(chunk)
+
+    pcm = np.frombuffer(bytes(body[: len(body) // 2 * 2]), np.int16).astype(np.float32)
+    clip = np.interp(  # resample to 16 kHz
+        np.arange(0, len(pcm), rate / voice_id.SR), np.arange(len(pcm)), pcm / 32768
+    ).astype(np.float32)
+    try:
+        score = await asyncio.to_thread(voice_id.score, clip)
+    except Exception:  # a broken model must never make Ultron deaf
+        logger.warning("Voice check failed", exc_info=True)
+        score = None
+    owner = score is None or score >= voice_id.THRESHOLD
+    logger.info(
+        "Voice check %.1f s: score %s, owner %s", len(clip) / voice_id.SR, score, owner
+    )
+    return {"owner": owner, "score": score}
+
+
+@ultron_router.delete("/v1/ultron/voice")
+def ultron_voice_forget(request: Request) -> dict[str, Any]:
+    _check(request)
+    from ultron import voice_id
+
+    return {"forgot": voice_id.forget()}
+
+
+@ultron_router.get("/v1/ultron/owner")
+def ultron_owner_get(request: Request) -> dict[str, bool]:
+    _check(request)
+    from ultron import owner_lock
+
+    return {"locked": owner_lock.locked()}
+
+
+@ultron_router.post("/v1/ultron/owner")
+def ultron_owner_set(request: Request) -> dict[str, Any]:
+    """Turn the owner lock on; return the key once so this window keeps acting
+    as owner. Local only (see _check); the key is never logged or committed."""
+    _check(request)
+    from ultron import owner_lock
+
+    return {"locked": True, "key": owner_lock.enable()}
+
+
+@ultron_router.delete("/v1/ultron/owner")
+def ultron_owner_del(request: Request) -> dict[str, bool]:
+    _check(request)
+    from ultron import owner_lock
+
+    owner_lock.disable()
+    return {"locked": False}
+
+
+def _local_only(request: Request) -> None:
+    from ultron import phone_link
+
+    if not phone_link.is_local(request.headers):
+        raise HTTPException(status_code=403, detail="Only from this PC")
+
+
+def _tailnet_address() -> str | None:
+    """https://<this PC>.<tailnet>.ts.net when Tailscale is running, else None."""
+    import shutil
+    import subprocess
+
+    exe = shutil.which("tailscale") or r"C:\Program Files\Tailscale\tailscale.exe"
+    try:
+        out = subprocess.run(
+            [exe, "status", "--json"], capture_output=True, text=True, timeout=5
+        )
+        name = json.loads(out.stdout)["Self"]["DNSName"].rstrip(".")
+        return f"https://{name}" if name else None
+    except Exception:
+        return None
+
+
+@ultron_router.get("/v1/ultron/phone")
+def ultron_phone_get(request: Request) -> dict[str, Any]:
+    _check(request)
+    from ultron import phone_link
+
+    return {"paired": phone_link.paired()}
+
+
+@ultron_router.post("/v1/ultron/phone")
+def ultron_phone_pair(request: Request) -> dict[str, Any]:
+    """Make (or show again) the phone pairing key. Only from this PC, never the phone."""
+    _check(request)
+    _local_only(request)
+    from ultron import phone_link
+
+    return {"paired": True, "key": phone_link.pair(), "address": _tailnet_address()}
+
+
+@ultron_router.delete("/v1/ultron/phone")
+def ultron_phone_unpair(request: Request) -> dict[str, bool]:
+    _check(request)
+    _local_only(request)
+    from ultron import phone_link
+
+    phone_link.unpair()
+    return {"paired": False}
+
+
+def _history_file():  # noqa: ANN202
+    from ultron.core.paths import get_config_dir
+
+    return get_config_dir() / "ultron_history.jsonl"
+
+
+def _history_tail(limit: int) -> list[dict[str, Any]]:
+    path = _history_file()
+    if not path.exists():
+        return []
+    # ponytail: reads the whole file; fine for years of chat at a few KB/day.
+    lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
+    return [json.loads(x) for x in lines if x.strip()]
+
+
+@ultron_router.get("/v1/ultron/history")
+def ultron_history(request: Request, limit: int = 60) -> dict[str, Any]:
+    """The chat both the PC and the phone see (newest last)."""
+    _check(request)
+    return {"entries": _history_tail(max(1, min(limit, 500)))}
+
+
+@ultron_router.post("/v1/ultron/history")
+def ultron_history_add(request: Request, body: dict[str, Any]) -> dict[str, int]:
+    """Append chat lines (the PC after each reply, the phone when it reconnects).
+    Each line has a client-made id, so a retried upload is not stored twice."""
+    _check(request, json_body=True)
+    seen = {e.get("id") for e in _history_tail(2000)}
+    added = []
+    for e in (body.get("entries") or [])[:200]:
+        if not isinstance(e, dict) or e.get("role") not in ("user", "ultron"):
+            continue
+        text, eid = e.get("text"), str(e.get("id") or "")[:64]
+        if not isinstance(text, str) or not text.strip() or not eid or eid in seen:
+            continue
+        seen.add(eid)
+        added.append(
+            {
+                "id": eid,
+                "ts": float(e.get("ts") or time.time()),
+                "role": e["role"],
+                "text": text[:4000],
+                "from": "phone" if e.get("from") == "phone" else "pc",
+            }
+        )
+    if added:
+        path = _history_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as f:
+            f.writelines(json.dumps(a, ensure_ascii=False) + "\n" for a in added)
+    return {"added": len(added)}
 
 
 @ultron_router.get("/v1/ultron/presence")
@@ -2130,12 +2324,19 @@ def ultron_events(
         assistant_tools._HUD_LISTENING["at"] = _time.time()
     # A HUD tab that isn't listening leaves events for the desktop app to speak.
     take = client != "hud" or listening
+    from ultron import owner_lock
     from ultron.server import sentinel_mode
 
     return {
         "events": assistant_tools.pop_events() if take else [],
         "hud_listening": _time.time() - assistant_tools._HUD_LISTENING["at"] < 8,
         "look": sentinel_mode.look(),
+        "restart_at": _RESTART["at"],
+        "voice_setup_at": _VOICE_SETUP["at"],
+        "vision_at": _VISION["at"],
+        "vision_on": _VISION["on"],
+        "vision_mini": _VISION["mini"],
+        "owner_lock": owner_lock.locked(),
     }
 
 

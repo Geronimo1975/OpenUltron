@@ -111,8 +111,12 @@ export const authHeaders = (
     typeof localStorage !== 'undefined' ? localStorage.getItem('ultron.owner') : '';
   if (owner) h['X-Ultron-Owner'] = owner;
   // Phone link (Android app only): lets the paired phone reach the PC (lib/phone.ts).
-  const phone = getPhonePairKey();
-  if (phone) h['X-Ultron-Phone'] = phone;
+  try {
+    const phone = JSON.parse(localStorage.getItem('ultron.phone') || '{}').key;
+    if (phone) h['X-Ultron-Phone'] = phone;
+  } catch {
+    /* no link saved */
+  }
   return h;
 };
 

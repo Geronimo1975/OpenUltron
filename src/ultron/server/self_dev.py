@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 from ultron.core.paths import get_config_dir
-from ultron.core.utils import open_path
 
 REPO = Path(__file__).resolve().parents[3]
 HOME = get_config_dir() / "self-dev"
@@ -653,7 +652,7 @@ def run(name: str, args: dict[str, Any], said: str) -> str:
     if action == "syscheck":
         return syscheck()
     if action == "report" and REPORT.exists():
-        open_path(REPORT)  # our own report file, in the default text viewer
+        os.startfile(REPORT)  # our own report file, in Notepad
         return test_line() or "Opened my last self-test report."
     return activity() or "Nothing is running right now."
 

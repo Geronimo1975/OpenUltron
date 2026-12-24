@@ -24,29 +24,9 @@ from urllib.parse import quote_plus, urlparse
 
 import psutil
 
-from ultron.core.utils import open_path
-
-_MAC = sys.platform == "darwin"
-
 # site -> when open_website last opened it. ponytail: time only; a tab closed
 # within 3 minutes is "still open" until then.
 _OPENED: dict[str, float] = {}
-
-
-def _running(app: str) -> int | None:
-    try:
-        from ultron.server.desktop_control import app_window
-    except Exception:  # not on Windows
-        return None
-    return app_window(app)
-
-
-def _switch_to_tab(site: str) -> bool:
-    try:
-        from ultron.server.desktop_control import switch_to_tab
-    except Exception:  # not on Windows
-        return False
-    return switch_to_tab(site)
 
 
 def _showing(site: str) -> bool:
@@ -367,10 +347,6 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         if urlparse(url).scheme not in ("http", "https") or not host:
             return "That isn't a web address I can open."
         base = host.removeprefix("www.")
-        # The site in a tab already (any browser window): switch to it, no new tab.
-        # Only for the bare site: "github.com/x/y" may be another page of it.
-        if urlparse(url).path in ("", "/") and _switch_to_tab(base):
-            return f"{host} was already open; I switched to its tab."
         if time.monotonic() - _OPENED.get(base, -1e9) < 180 or _showing(
             base
         ):  # no duplicate tabs
