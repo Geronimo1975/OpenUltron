@@ -5,7 +5,6 @@
  */
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { withImage, type PhoneLink } from './phone';
-import { clearVaultPcKeys, readVaultPcKeys, writeVaultPcKeys, type VaultPcKeys } from './vault';
 
 type Msg = { role: string; content: string };
 type Other = { base: string; key: string; model: string };
@@ -13,19 +12,17 @@ export type Provider = 'nvidia' | 'openrouter' | 'google' | 'claude' | 'openai';
 /** The ones that cost you money. They answer only after you switch one on; 'other' is any AI you or the PC set up by address. */
 export type Paid = 'claude' | 'openai' | 'other';
 export const FREE: Provider[] = ['nvidia', 'openrouter', 'google'];
-export type AiKeys = VaultPcKeys;
+export type AiKeys = { [p in Provider]?: string } & { other?: Other };
 export type Route = { name: string; url: string; key: string; body: Record<string, unknown> } | { name: 'Gemma' };
 
 // Checked 2026-12-21. The free ones are tried in this order. `sees`: the ones for pictures.
 // reasoning_effort none: answer now instead of thinking silently first.
-// `drives`: the ones that find their way around a phone for Pilot (tested 2026-12-22; the light ones tap at random).
-const CLOUDS: Record<Provider, { name: string; base: string; text: string[]; sees: string[]; drives?: string[]; more: object }> = {
+const CLOUDS: Record<Provider, { name: string; base: string; text: string[]; sees: string[]; more: object }> = {
   nvidia: {
     name: 'NVIDIA',
     base: 'https://integrate.api.nvidia.com/v1',
     text: ['nvidia/nemotron-3.5-lightning-30b-a3b'],
     sees: ['nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'nvidia/nemotron-3.5-super-vl-120b-a12b'],
-    drives: ['nvidia/nemotron-3.5-super-vl-120b-a12b'],
     more: { reasoning_effort: 'none' },
   },
   openrouter: {
@@ -33,7 +30,6 @@ const CLOUDS: Record<Provider, { name: string; base: string; text: string[]; see
     base: 'https://openrouter.ai/api/v1',
     text: ['nvidia/nemotron-3.5-lightning:free', 'z-ai/glm-5.3:free'],
     sees: ['google/gemma-4-26b-a4b-it:free', 'google/gemma-4-31b-it:free', 'nvidia/nemotron-3.5-super-vl:free'],
-    drives: ['nvidia/nemotron-3.5-super-vl:free', 'z-ai/glm-5.3:free'],
     more: { reasoning_effort: 'none' },
   },
   google: {
@@ -41,7 +37,6 @@ const CLOUDS: Record<Provider, { name: string; base: string; text: string[]; see
     base: 'https://generativelanguage.googleapis.com/v1beta/openai',
     text: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
     sees: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
-    drives: ['gemini-3.8-flash'],
     more: { reasoning_effort: 'low', max_tokens: 2000 }, // it can't stop thinking, and that counts as length
   },
   claude: {
@@ -61,47 +56,25 @@ const CLOUDS: Record<Provider, { name: string; base: string; text: string[]; see
 };
 
 // ----------------------------------------------------- the PC's keys on the phone
+const PC_KEYS = 'ultron.phone.pckeys';
+
 export function pcKeys(): AiKeys {
-  return readVaultPcKeys();
+  try {
+    return JSON.parse(localStorage.getItem(PC_KEYS) || '{}');
+  } catch {
+    return {};
+  }
 }
 
-export const forgetPcKeys = (): void => {
-  void clearVaultPcKeys();
-};
+export const forgetPcKeys = (): void => localStorage.removeItem(PC_KEYS);
 
-export const forgetPaidPcKeys = (): void => {
-  const next = { ...readVaultPcKeys() };
-  delete next.claude;
-  delete next.openai;
-  delete next.other;
-  void writeVaultPcKeys(next);
-};
-
-/** Copy the PC's AI keys, each time the phone links. Paid keys stay on the PC unless requested. */
-export async function copyPcKeys(address: string, key: string, includePaid = false): Promise<boolean> {
+/** Copy the PC's AI keys, each time the phone links. An older PC has none to give. */
+export async function copyPcKeys(address: string, key: string): Promise<void> {
   try {
-    const query = includePaid ? '?paid=1' : '';
-    const r = await fetch(`${address}/v1/ultron/phone/keys${query}`, {
-      headers: { 'X-Ultron-Phone': key },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!r.ok) return false;
-    const data = (await r.json()) as AiKeys;
-    if (includePaid) {
-      await writeVaultPcKeys(data);
-      return true;
-    }
-    const next: AiKeys = { ...data };
-    const paidAvail = new Set<string>(next.paid_available ?? []);
-    for (const p of ['claude', 'openai', 'other'] as const) {
-      if (next[p]) paidAvail.add(p);
-      delete next[p];
-    }
-    if (paidAvail.size) next.paid_available = [...paidAvail];
-    await writeVaultPcKeys(next);
-    return true;
+    const r = await fetch(`${address}/v1/ultron/phone/keys`, { headers: { 'X-Ultron-Phone': key }, signal: AbortSignal.timeout(5000) });
+    if (r.ok) localStorage.setItem(PC_KEYS, JSON.stringify(await r.json()));
   } catch {
-    return false;
+    // keep the ones from last time
   }
 }
 
@@ -117,7 +90,7 @@ export function keyOwner(key: string): Provider | null {
 export const cloudNames = (link: PhoneLink, pc: AiKeys = pcKeys()): string[] => [...new Set(routes(link, pc, [], null, false).map((r) => r.name))];
 
 /** Everything that may answer, in the order to try it. Your own key wins over the PC's. Never a paid AI you didn't switch on. */
-export function routes(link: PhoneLink, pc: AiKeys, messages: Msg[], image: string | null, gemma: boolean, extra: object = {}, pilot = false): Route[] {
+export function routes(link: PhoneLink, pc: AiKeys, messages: Msg[], image: string | null, gemma: boolean, extra: object = {}): Route[] {
   const cloud: Route[] = [];
   const add = (name: string, o: Other, more: object = {}) => {
     const body: Record<string, unknown> = { ...extra, ...more, model: o.model, messages: withImage(messages, image) };
@@ -136,8 +109,7 @@ export function routes(link: PhoneLink, pc: AiKeys, messages: Msg[], image: stri
   const free = FREE.filter((p) => !link.off.includes(p));
   for (const p of link.paid && link.paid !== 'other' ? [link.paid, ...free] : free) {
     const key = link[p] || pc[p];
-    const models = (pilot && CLOUDS[p].drives) || (image ? CLOUDS[p].sees : CLOUDS[p].text);
-    if (key) for (const model of models) add(CLOUDS[p].name, { base: CLOUDS[p].base, key, model }, CLOUDS[p].more);
+    if (key) for (const model of image ? CLOUDS[p].sees : CLOUDS[p].text) add(CLOUDS[p].name, { base: CLOUDS[p].base, key, model }, CLOUDS[p].more);
   }
   if (!gemma) return cloud;
   return link.gemmaFirst ? [{ name: 'Gemma' }, ...cloud] : [...cloud, { name: 'Gemma' }];
@@ -182,7 +154,7 @@ async function* native(command: string, args: object, signal: AbortSignal): Asyn
     for (;;) {
       signal.throwIfAborted();
       while (got.length) yield got.shift()!;
-      if (failed) throw new Error(errorText(failed));
+      if (failed) throw new Error(String((failed as Error).message ?? failed));
       if (over) return;
       await new Promise<void>((r) => (wake = r));
     }
@@ -241,12 +213,9 @@ export async function* answer(route: Route, messages: Msg[], image: string | nul
   }
 }
 
-/** An error's own words. Android's plugins reject with an object that isn't an Error: String() of it says nothing. */
-export const errorText = (e: unknown): string => String((e as Error)?.message ?? e);
-
 /** Why it didn't answer, in words that say what to do. */
 export function why(name: string, e: unknown): string {
-  const m = errorText(e);
+  const m = String((e as Error)?.message ?? e);
   if (/^40[13]$/.test(m) || (name === 'Google' && m === '400')) return `${name} didn’t accept the key. Copy it again, or make a new one. A brand-new key can take a minute to start working.`;
   if (/^4(00|29)$/.test(m) && /^(Claude|OpenAI)$/.test(name)) return `${name} refused. Check that you have enough credits there, then try again.`;
   if (m === '402') return `${name} says this key is out of credit.`;
@@ -282,5 +251,5 @@ export async function warmGemma(link: PhoneLink): Promise<void> {
 }
 export const gemmaGet = (): Promise<void> => invoke('plugin:ultronbrain|gemmaget');
 export const gemmaDelete = (): Promise<void> => invoke('plugin:ultronbrain|gemmadelete');
-export const openKeyPage = (page: Provider | 'star'): Promise<void> => invoke('plugin:ultronbrain|open', { page });
+export const openKeyPage = (page: Provider): Promise<void> => invoke('plugin:ultronbrain|open', { page });
 export const pasteKey = async (): Promise<string> => (await invoke<{ text?: string }>('plugin:ultronbrain|paste')).text ?? '';

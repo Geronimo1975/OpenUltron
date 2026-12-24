@@ -9,8 +9,8 @@ The Ultron HUD on your phone. It runs in two modes and switches by itself:
   phone itself, and speaks with Android's voice. If one fails, the next one answers. Chats
   are kept on the phone and added to the PC's history the next time it links.
 
-Tested on an Android 14 emulator so far, not yet on a real phone. Download the APK from
-[Releases](https://github.com/codeWithNitish01/OpenUltron/releases), or see Build.
+Tested on an Android 14 emulator so far, not yet on a real phone. There is no APK to
+download yet: see Build.
 
 ## Set up without a PC
 
@@ -46,42 +46,8 @@ Tap the core to talk. **Unpair all phones** on the PC locks every phone out at o
   provider the PC uses) to that phone. Mail, Telegram and calendar secrets are never sent.
 - Unpairing stops the phone reaching the PC, but keys already copied stay on it: tap
   **Forget this PC and its AI keys** there, or make new keys if the phone is lost.
-- Keys are encrypted with the Android Keystore, stay out of Android backups, and go only to their own AI service.
-- Paid keys on the PC are not copied until you switch a paid AI on.
-- The app has no remote-control server of its own.
-
-## Instant commands
-
-These work at once, without an AI key or internet: "open WhatsApp", "set an alarm for 7:30 am", "set a
-timer for 10 minutes", "pause", "next song", "volume 40", "turn on the flashlight", "what's my battery",
-"remind me to call Mom at 5 pm", "open Wi-Fi settings", "call 98765 43210" (you press call). "Play …" needs your music app or YouTube.
-Linked to your PC, the PC gets these; add "on my phone" to do them here.
-
-## Without your PC
-
-The phone looks things up itself, with any AI, Gemma too: "weather in Pune", "what's in the news", "search for …",
-"who won the match". It also keeps what you tell it: "remember that I park on level 3", "what do you remember",
-"forget where I park".
-
-- What you search for goes to DuckDuckGo (or Wikipedia), news topics to Google News, and the city to Open-Meteo.
-  Other questions go only to your AI.
-- What you asked it to remember stays on the phone and is given to your AI with each question. Passwords, codes
-  and card numbers are never kept.
-
-## Pilot (Android 11 or newer)
-
-Tap the crosshair and say what to do: "open Clock and set an alarm for 7". Ultron reads the
-names of the buttons on the screen, asks your AI for the next step, and taps, types or scrolls.
-
-- Off until you allow **Ultron Pilot** in Android's Accessibility settings. It switches itself off
-  after 5 quiet minutes, and stops when the phone locks.
-- The words on the screen go to the AI you chose. Card numbers and one-time codes are hidden first.
-- It asks on its own bar before sending, buying, deleting, installing and similar taps. It never
-  types into password boxes, and refuses banking, payment, wallet and password apps.
-- **STOP** on the bar stops it at once.
-- It is a helper, not a promise: it can tap the wrong thing. Watch it work.
-
-It builds on [OpenPhoneUse](https://github.com/joungminsung/OpenPhoneUse) (MIT): see [CREDITS.md](CREDITS.md).
+- Keys stay on the phone, out of Android backups, and go only to their own AI service.
+- The app has no remote-control server of its own and cannot act on the phone.
 
 ## Build
 

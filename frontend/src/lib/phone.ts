@@ -13,8 +13,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { authHeaders, isTauri } from './api';
 import { copyPcKeys, type Paid, type Provider } from './brain';
-import { parseTailnetAddress } from './qr';
-import { getLinkSecrets, LINK_SECRET_KEYS, saveLinkSecrets, useVault, type LinkSecrets } from './vault';
 
 export type PhoneLink = {
   address: string; // https://my-pc.tail1234.ts.net (from Settings on the PC)
@@ -88,10 +86,9 @@ export const hub = (): string => (onPhone() && synced ? loadLink().address : '')
 /** Is the PC reachable right now? Updates hub(). On sync, uploads queued chat. */
 export async function checkLink(): Promise<boolean> {
   if (!onPhone()) return true;
-  const { address, key, standalone, paid } = loadLink();
-  const safeAddress = parseTailnetAddress(address);
+  const { address, key, standalone } = loadLink();
   let ok = false;
-  if (safeAddress && key && !standalone) {
+  if (address && key && !standalone) {
     try {
       const r = await fetch(`${safeAddress}/v1/ultron/phone`, {
         headers: { 'X-Ultron-Phone': key },
@@ -104,7 +101,7 @@ export async function checkLink(): Promise<boolean> {
   }
   const was = synced;
   synced = ok;
-  if (ok && !was && safeAddress) await Promise.all([flushQueue(), copyPcKeys(safeAddress, key, !!paid)]);
+  if (ok && !was) await Promise.all([flushQueue(), copyPcKeys(address, key)]);
   return ok;
 }
 
