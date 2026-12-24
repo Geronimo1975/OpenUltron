@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 import webbrowser
 from pathlib import Path
@@ -144,6 +145,13 @@ NAMES = {t["function"]["name"] for t in TOOLS}
 
 # Never offered for closing: killing these breaks Windows or Ultron itself.
 _PROTECTED = {
+    "finder",
+    "dock",
+    "windowserver",
+    "loginwindow",
+    "launchd",
+    "systemuiserver",
+    "controlcenter",
     "system",
     "registry",
     "smss",
@@ -242,7 +250,7 @@ def _match_processes(name: str) -> list[psutil.Process]:
     procs = []
     for p in psutil.process_iter(["name", "username"]):
         exe = (p.info["name"] or "").lower().removesuffix(".exe")
-        if exe in _PROTECTED or not p.info.get("username"):
+        if exe in _PROTECTED or exe.startswith("python3") or not p.info.get("username"):
             continue
         if exe in exe_targets or (len(want) >= 4 and want in exe):
             procs.append(p)
@@ -264,8 +272,9 @@ def _dir_size(path: Path, older_than: float) -> tuple[int, int]:
 
 
 def _temp_dirs() -> list[Path]:
-    dirs = [Path(os.environ.get("TEMP", "")), Path(r"C:\Windows\Temp")]
-    return [d for d in dict.fromkeys(dirs) if str(d) and d.exists()]
+    # Not %TEMP% itself: unset (macOS, Linux) it means the folder Ultron runs in.
+    dirs = [Path(tempfile.gettempdir()), Path(r"C:\Windows\Temp")]
+    return [d for d in dict.fromkeys(dirs) if d.exists()]
 
 
 _RUN_KEYS = [
@@ -381,7 +390,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         }
 
     if name == "system_status":
-        disk = shutil.disk_usage("C:\\")
+        disk = shutil.disk_usage("C:\\" if os.name == "nt" else "/")
         mem = psutil.virtual_memory()
         # ponytail: rank by memory only; timing CPU per process took ~10 s on
         # this laptop. Overall CPU % is still reported.
@@ -429,6 +438,12 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
             "action": "clean_temp",
             "args": {},
         }
+
+    if name in ("startup_apps", "set_startup_app") and os.name != "nt":
+        return (
+            "I can't change startup apps here yet. On a Mac they are in System Settings, "
+            "General, Login Items."
+        )
 
     if name == "startup_apps":
         return {"startup_apps": _startup_entries()}
