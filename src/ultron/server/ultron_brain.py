@@ -80,21 +80,14 @@ def _endpoint(model: str) -> tuple[str, dict[str, str], str]:
     """(chat URL, headers, model): OmniRoute, or the provider ULTRON_PROVIDER names."""
     name = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
     if name not in PROVIDERS:
-        key = os.environ.get("OMNIROUTE_API_KEY", "").strip()
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
-        return f"{OMNIROUTE}/v1/chat/completions", headers, model
+        return f"{OMNIROUTE}/v1/chat/completions", {}, model
     from ultron.server.cloud_router import _load_keys
 
     base, key_name, default = PROVIDERS[name]
     base = os.environ.get("ULTRON_API_BASE", base).rstrip("/")
     key = os.environ.get(key_name) or _load_keys().get(key_name, "")
-    if model in (
-        CLOUD_MODEL,
-        "ultron-free",
-    ):  # OmniRoute's combo name means nothing to a provider
+    if model == CLOUD_MODEL:  # OmniRoute's combo name means nothing to a provider
         model = default
-    elif name == "nvidia" and model.startswith("nvidia/") and model.count("/") >= 2:
-        model = model.removeprefix("nvidia/")
     return f"{base}/chat/completions", {"Authorization": f"Bearer {key}"}, model
 
 
@@ -672,10 +665,7 @@ def _local_stream(messages: list[dict[str, Any]]):
 
 def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
     """One non-streamed completion: cloud combo first, local model as backup."""
-    global _OMNIROUTE_DOWN_UNTIL
     url, headers, model = _endpoint(CLOUD_MODEL)
-    if _skip_dead_omniroute(url, headers):
-        return _local(messages)
     body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": 700}
     if not headers:  # OmniRoute; providers differ on reasoning_effort, so only there
         body["reasoning_effort"] = "none"
@@ -683,9 +673,7 @@ def _chat(messages: list[dict[str, Any]], tools: bool) -> dict[str, Any]:
         body["tools"] = _tools()
     try:
         t = time.time()
-        r = httpx.post(
-            url, json=body, headers=headers, timeout=httpx.Timeout(60, connect=2.0)
-        )
+        r = httpx.post(url, json=body, headers=headers, timeout=60)
         r.raise_for_status()
         if not headers and url == f"{OMNIROUTE}/v1/chat/completions":
             _OMNIROUTE_DOWN_UNTIL = 0.0
@@ -713,10 +701,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
 ):
     """Streamed completion with tools: yields text deltas, returns the full
     message (content + tool_calls). The combo, then the local model, if it fails first."""
-    global _OMNIROUTE_DOWN_UNTIL
     url, headers, model_id = _endpoint(model)
-    if _skip_dead_omniroute(url, headers):
-        return (yield from _local_stream(messages))
     body = {
         "model": model_id,
         "messages": messages,
@@ -730,8 +715,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
     }
     if headers:  # a provider directly: some reject reasoning_effort
         body.pop("reasoning_effort")
-        # OpenAI's GPT-6 and Claude's new models refuse a temperature
-        if "api.openai.com" in url or "api.anthropic.com" in url:
+        if "api.openai.com" in url:  # OpenAI's GPT-6 models refuse a temperature
             body.pop("temperature")
     content, calls, t = "", {}, time.time()
     try:
@@ -740,8 +724,7 @@ def _chat_stream(  # -> Generator[str, None, dict]
             url,
             json=body,
             headers=headers,
-            # a stalled or down model server hands over sooner
-            timeout=httpx.Timeout(60, connect=2.0, read=20),
+            timeout=httpx.Timeout(60, read=20),  # a stalled model hands over sooner
         ) as r:
             r.raise_for_status()
             if not headers and url == f"{OMNIROUTE}/v1/chat/completions":
