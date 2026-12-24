@@ -97,15 +97,12 @@ class PilotService : AccessibilityService() {
         val did = ArrayList<String>()
         var last = ""
         var same = 0
-        var doubted = false
         repeat(ROUNDS) {
             show("Looking", listOf("STOP"))
-            var screen = read()
+            val screen = read()
             // Android hides some private screens (passwords, payments) from apps like this one.
             if (screen.items.isEmpty() && screen.pkg != packageName) // read() already looked three times
-                // Nothing at all from the start: an app update can leave Android's switch on but dead.
-                return if (did.isEmpty() && screen.pkg.isEmpty()) "Android isn't showing me your screen. In its Accessibility settings, switch Ultron Pilot off and on again."
-                else "I can't see this screen, Android keeps it private. Please do this part yourself."
+                return "I can't see this screen, Android keeps it private. Please do this part yourself."
             val reply = ask(routes, "Request: $request\n\nDone so far:\n${did.takeLast(12).joinToString("\n").ifEmpty { "(nothing yet)" }}\n\nScreen now:\n${screen.text}")
             if (BuildConfig.DEBUG) android.util.Log.d("UltronPilot", "SCREEN\n${screen.text}\nREPLY\n$reply") // never in a release: screens hold personal text
             var acted = false
@@ -113,15 +110,7 @@ class PilotService : AccessibilityService() {
                 val step = PilotRules.parse(line) ?: continue
                 check()
                 // Claimed right after acting: look at the result first.
-                if (step.cmd == "done") {
-                    if (acted) break
-                    val missing = PilotRules.unproved(step.text, screen.text) ?: return step.text
-                    if (doubted) return "${step.text.trimEnd('.')}. But I can't see $missing on the screen, so please check."
-                    doubted = true
-                    did.add("done -> NOT accepted: the screen doesn't show $missing. Read what it shows, and do it again if it's wrong")
-                    acted = true
-                    break
-                }
+                if (step.cmd == "done") { if (acted) break else return step.text }
                 // The same step on the same screen, three times: it isn't working.
                 same = if (line.trim() + screen.text == last) same + 1 else 1
                 last = line.trim() + screen.text
@@ -131,11 +120,7 @@ class PilotService : AccessibilityService() {
                 did.add("${line.trim().take(120)} -> $result")
                 acted = true
                 settle()
-                if (step.cmd == "type" || step.cmd == "wait") continue
-                // A keypad keeps its buttons, so the AI's next tap still means the same one. Else: new screen, new numbers.
-                val now = if (step.cmd == "click") read() else break
-                if (now.pkg != screen.pkg || !PilotRules.sameControls(screen.items.map { it.label }, now.items.map { it.label })) break
-                screen = now
+                if (step.cmd != "type" && step.cmd != "wait") break // new screen, new numbers
             }
             if (!acted) return "I couldn't work out what to do next, so I stopped."
         }
@@ -173,7 +158,7 @@ class PilotService : AccessibilityService() {
             walk(root, pkg, items, out, seen)
         }
         if (out.isEmpty()) out.append("(this screen shows me no buttons or text)")
-        return Screen(front, PilotRules.listed(out.toString()).take(9000), items)
+        return Screen(front, out.toString().take(9000), items)
     }
 
     private fun walk(n: AccessibilityNodeInfo, pkg: String, items: MutableList<Item>, out: StringBuilder, seen: MutableSet<String>) {
@@ -226,10 +211,7 @@ class PilotService : AccessibilityService() {
 
     // --------------------------------------------------------------- acting
     private fun act(s: PilotRules.Step, screen: Screen): String {
-        val item = if (s.cmd == "click") {
-            val (at, problem) = PilotRules.pick(screen.items.map { PilotRules.redact(it.label.ifEmpty { codeName(it.node) }) }, s.id, s.text)
-            screen.items[at ?: return problem]
-        } else s.id?.let { screen.items.getOrNull(it - 1) ?: return "there is no #$it" }
+        val item = s.id?.let { screen.items.getOrNull(it - 1) ?: return "there is no #$it" }
         if (item != null && (!item.node.refresh() || !item.node.isVisibleToUser)) return "#${s.id} is gone, look again"
         if (item != null) guard(item.pkg)
         return when (s.cmd) {
@@ -238,10 +220,9 @@ class PilotService : AccessibilityService() {
                 val n = item!!.node
                 if (n.isPassword) return "that is a password box: only the user may touch it"
                 val label = own(n).ifEmpty { inside(n) } // as it reads now, not as it did before
-                val drafted = screen.items.any { it.node.isEditable && it.node.refresh() && !it.node.isShowingHintText && !it.node.text.isNullOrBlank() && !PilotRules.enterIsSafe(it.label, codeName(it.node)) }
-                if (!n.isEditable && PilotRules.risky(label, codeName(n), drafted) && !yes("Tap \"${label.ifEmpty { "a button with no name" }}\" in ${appName(item.pkg)}?"))
+                if (!n.isEditable && PilotRules.risky(label, codeName(n)) && !yes("Tap \"${label.ifEmpty { "a button with no name" }}\" in ${appName(item.pkg)}?"))
                     throw Stopped("Okay, I didn't do it.")
-                if (n.refresh() && (press(n) || tap(n))) "tapped \"${PilotRules.redact(label)}\"" else "the tap didn't work"
+                if (n.refresh() && (press(n) || tap(n))) "ok" else "the tap didn't work"
             }
             "type" -> {
                 val n = item!!.node
@@ -258,11 +239,7 @@ class PilotService : AccessibilityService() {
             "scroll" -> {
                 val target = item?.node ?: screen.items.map { it.node }.filter { it.isScrollable }.maxByOrNull { val r = Rect(); it.getBoundsInScreen(r); r.width() * r.height() }
                     ?: return "nothing scrolls here"
-                val way = if (s.text == "up") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                if (!target.performAction(way)) return "it doesn't scroll further"
-                // A list moves a page at a time, a web page only a fifth of one.
-                if (target.className?.contains("WebView") == true) repeat(2) { SystemClock.sleep(150); target.performAction(way) }
-                "ok"
+                if (target.performAction(if (s.text == "up") AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) "ok" else "it doesn't scroll further"
             }
             else -> { SystemClock.sleep(s.text.toLong()); "ok" }
         }
@@ -318,7 +295,7 @@ class PilotService : AccessibilityService() {
 
     // --------------------------------------------------------------- asking
     private fun ask(routes: List<PilotRoute>, user: String): String {
-        PilotRules.twice(routes, { SystemClock.sleep(2_000) }) { r ->
+        for (r in routes) {
             check()
             var c: HttpURLConnection? = null
             try {
@@ -334,18 +311,17 @@ class PilotService : AccessibilityService() {
                 val messages = JSONArray().put(JSONObject().put("role", "system").put("content", PilotRules.PROMPT)).put(JSONObject().put("role", "user").put("content", user))
                 val body = JSONObject(r.body.toString()).put("messages", messages).put("stream", false)
                 c.outputStream.use { it.write(body.toString().toByteArray()) }
-                if (c.responseCode != 200) return@twice null
+                if (c.responseCode != 200) continue
                 val text = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
                 val plain = text.replace(Regex("(?s)<think>.*?</think>"), "").trim()
-                if (plain.isNotEmpty() && plain != "null") return@twice plain
+                if (plain.isNotEmpty() && plain != "null") return plain
             } catch (_: Exception) {
                 // this one is busy or away: the next one answers
             } finally {
                 http = null
                 c?.disconnect()
             }
-            null
-        }?.let { return it }
+        }
         check()
         throw Stopped("None of my AIs answered. Try again in a moment.")
     }
@@ -392,7 +368,7 @@ class PilotService : AccessibilityService() {
     }
 
     companion object {
-        const val ROUNDS = 25 // screens looked at per request
+        const val ROUNDS = 12 // screens looked at per request
         @Volatile var on: PilotService? = null
     }
 }

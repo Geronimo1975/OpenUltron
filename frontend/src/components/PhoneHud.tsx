@@ -1,7 +1,9 @@
 import { onBackButtonPress } from '@tauri-apps/api/app';
 import '@fontsource-variable/geist';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ArrowUp, Camera, MessageSquareText, Mic, Orbit, PersonStanding, Settings2, Square, X } from 'lucide-react';
+import { ArrowUp, Camera, Crosshair, MessageSquareText, Mic, Orbit, PersonStanding, Settings2, Square, X } from 'lucide-react';
+import { openKeyPage } from '../lib/brain';
+import { allowPilot } from '../lib/pilot';
 
 /**
  * The phone's face: one living core, one line of large text, one glass dock in thumb
@@ -39,6 +41,10 @@ export function PhoneHud(p: {
   callMe: string;
   look: 'orb' | 'humanoid';
   vision: boolean;
+  pilot: boolean;
+  pilotCard: 'old' | 'off' | 'ready' | null; // the pop-up at every switch-on
+  onPilot: () => void;
+  onPilotCard: (next: 'close' | 'start' | 'coffee') => void;
   draft: string;
   orb: ReactNode;
   activity: ReactNode;
@@ -121,6 +127,7 @@ export function PhoneHud(p: {
       {!talked && !p.vision && (
         <div className="ph-ideas">
           <button onClick={p.onVision}><Camera size={16} aria-hidden /> Ask about what you see</button>
+          <button onClick={p.onPilot}><Crosshair size={16} aria-hidden /> Pilot: I use your phone for you</button>
           {IDEAS.map((i) => <button key={i} onClick={() => p.onAsk(i)}>{i}</button>)}
         </div>
       )}
@@ -129,8 +136,11 @@ export function PhoneHud(p: {
         <button type="button" className={`ph-ico ${p.vision ? 'on' : ''}`} onClick={p.onVision} aria-pressed={p.vision} aria-label={p.vision ? 'Close the camera' : 'Open the camera'}>
           <Camera size={22} />
         </button>
+        <button type="button" className={`ph-ico ${p.pilot ? 'on' : ''}`} onClick={p.onPilot} aria-pressed={p.pilot} aria-label={p.pilot ? 'Switch Pilot off' : 'Switch Pilot on'}>
+          <Crosshair size={22} />
+        </button>
         <label className="sr-only" htmlFor="ph-input">Message Ultron</label>
-        <input id="ph-input" value={p.draft} onChange={(e) => p.onDraft(e.target.value)} placeholder={p.vision ? 'Ask about this' : 'Ask Ultron'} autoComplete="off" enterKeyHint="send" />
+        <input id="ph-input" value={p.draft} onChange={(e) => p.onDraft(e.target.value)} placeholder={p.pilot ? 'What should I do?' : p.vision ? 'Ask about this' : 'Ask Ultron'} autoComplete="off" enterKeyHint="send" />
         {typed ? (
           <button type="submit" className="ph-go" aria-label="Send"><ArrowUp size={24} /></button>
         ) : (
@@ -163,6 +173,36 @@ export function PhoneHud(p: {
               {p.sheet === 'activity' && p.activity}
               {p.sheet === 'pc' && p.pc}
             </div>
+          </section>
+        </div>
+      )}
+
+      {p.pilotCard && (
+        <div className="ph-scrim" onClick={() => p.onPilotCard('close')}>
+          <section className="ph-sheet ph-pilot" role="dialog" aria-label="Pilot" onClick={(e) => e.stopPropagation()}>
+            <header>
+              <h2>Pilot is a premium feature. You get it free.</h2>
+              <button className="ph-ico" onClick={() => p.onPilotCard('close')} aria-label="Close"><X size={22} /></button>
+            </header>
+            <p>One person builds this. If it helps you, please give something back: a star costs nothing, a chai is ₹50, a coffee ₹200.</p>
+            <div className="ph-give">
+              <button onClick={() => void openKeyPage('star')}>⭐ Give a star</button>
+              <button onClick={() => p.onPilotCard('coffee')}>☕ Chai or coffee</button>
+            </div>
+            {p.pilotCard === 'old' ? (
+              <p>Pilot needs Android 11 or newer.</p>
+            ) : p.pilotCard === 'off' ? (
+              <>
+                <p>First, allow it once: in Android’s Accessibility settings, open <b>Ultron Pilot</b> and switch it on. Then tap Pilot here again.</p>
+                <p className="ph-fine">Is it greyed out? Open Ultron’s App info in Android settings, tap the three dots, then “Allow restricted settings”.</p>
+                <button className="ph-start" onClick={() => (p.onPilotCard('close'), void allowPilot())}>Open Android settings</button>
+              </>
+            ) : (
+              <>
+                <p className="ph-fine">Pilot sends the words on your screen to the AI you chose. It asks before it sends, buys or deletes, never types passwords, and stays out of banking apps. Stop it with STOP.</p>
+                <button className="ph-start" onClick={() => p.onPilotCard('start')}>Start Pilot</button>
+              </>
+            )}
           </section>
         </div>
       )}
@@ -244,6 +284,12 @@ const CSS = `
 .ph-msg.ph-user{align-self:flex-end;padding:11px 16px;border-radius:22px 22px 6px 22px;background:color-mix(in srgb,var(--acc) 34%,#1c0808)}
 .ph-msg.ph-ultron{align-self:flex-start;padding:4px 0}
 .ph-msg.ph-system{align-self:center;text-align:center;font-size:14px;color:var(--muted)}
+.ph-pilot{height:auto;max-height:86dvh;overflow-y:auto;gap:14px;padding-bottom:max(env(safe-area-inset-bottom),24px)}
+.ph-pilot h2{margin:0;font:500 21px/1.3 "Geist Variable",sans-serif}
+.ph-pilot p{margin:0;padding:0 16px;font-size:16px;line-height:1.5}.ph-pilot .ph-fine{font-size:14px;color:var(--muted)}
+.ph-give{display:flex;gap:8px;padding:0 16px}
+.ph-give button{flex:1;height:48px;border:1px solid var(--edge);border-radius:24px;background:var(--glass);color:var(--text);font:500 15px "Geist Variable",sans-serif}
+.ph-start{height:54px;margin:0 16px;border:0;border-radius:27px;background:var(--text);color:#1a0505;font:600 17px "Geist Variable",sans-serif}
 .ph-empty{margin:auto;max-width:28ch;text-align:center;font-size:16px;line-height:1.5;color:var(--muted)}
 .ph-body .jv-feed{max-height:none;gap:16px}
 .ph-body .jv-feed b,.ph-body .jv-feed time,.ph-body .jv-meter span,.ph-body .jv-meter b,.ph-body dt{font-family:"Geist Variable",sans-serif;font-size:14px;letter-spacing:0;text-transform:none}

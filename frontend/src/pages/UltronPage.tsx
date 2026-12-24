@@ -18,6 +18,8 @@ import { PhoneHud, useBack, type Sheet } from '../components/PhoneHud';
 import { LinkQr, PhoneLinkSettings, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
 import { answer, cloudNames, forgetPcKeys, gemmaState, pcKeys, routes as phoneRoutes, warmGemma, why } from '../lib/brain';
+import { hydrateVault } from '../lib/vault';
+import { fly, pilotState } from '../lib/pilot';
 import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
@@ -897,6 +899,21 @@ export function UltronPage() {
         abortRef.current = null;
         return resume();
       }
+      if (onPhone() && /^\W*(start |open |turn on )?pilot( mode)?( on)?\W*$/i.test(text)) {
+        if (!flyingRef.current) tapPilot();
+        abortRef.current = null;
+        return go('idle');
+      }
+      if (onPhone() && flyingRef.current) {
+        const said = await fly(text, loadLink(), abort.signal);
+        if (runId !== runIdRef.current) return;
+        say({ role: 'ultron', text: said });
+        go('speaking');
+        await playBrowser(said, runId);
+        if (runId !== runIdRef.current) return;
+        abortRef.current = null;
+        return resume();
+      }
       if (NEW_CHAT.test(text)) {
         historyRef.current = [];
         replyRef.current = '';
@@ -1330,8 +1347,8 @@ export function UltronPage() {
     window.addEventListener('offline', warm);
     return () => window.removeEventListener('offline', warm);
   }, [link, setup]);
-  useBack(onPhone() && (vision || !!sheet || showSettings || scan || !!setup), () =>
-    scan ? setScan(false) : setup === 'start' ? closeSetup() : setup ? setSetup('start') : showSettings ? setShowSettings(false) : sheet ? setSheet(null) : setVision(false),
+  useBack(onPhone() && (!!pilotCard || support || vision || !!sheet || showSettings || scan || !!setup), () =>
+    support ? closeSupport() : pilotCard ? setPilotCard(null) : scan ? setScan(false) : setup === 'start' ? closeSetup() : setup ? setSetup('start') : showSettings ? setShowSettings(false) : sheet ? setSheet(null) : setVision(false),
   );
 
   useEffect(() => {
@@ -1612,6 +1629,14 @@ export function UltronPage() {
           callMe={settings.callMe}
           look={look}
           vision={vision}
+          pilot={flying}
+          pilotCard={pilotCard}
+          onPilot={tapPilot}
+          onPilotCard={(next) => {
+            setPilotCard(null);
+            if (next === 'start') setFlying(true);
+            if (next === 'coffee') setSupport(true);
+          }}
           draft={draft}
           sheet={sheet}
           onSheet={setSheet}

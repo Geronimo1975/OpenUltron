@@ -17,12 +17,14 @@ export type Route = { name: string; url: string; key: string; body: Record<strin
 
 // Checked 2026-12-21. The free ones are tried in this order. `sees`: the ones for pictures.
 // reasoning_effort none: answer now instead of thinking silently first.
-const CLOUDS: Record<Provider, { name: string; base: string; text: string[]; sees: string[]; more: object }> = {
+// `drives`: the ones that find their way around a phone for Pilot (tested 2026-12-22; the light ones tap at random).
+const CLOUDS: Record<Provider, { name: string; base: string; text: string[]; sees: string[]; drives?: string[]; more: object }> = {
   nvidia: {
     name: 'NVIDIA',
     base: 'https://integrate.api.nvidia.com/v1',
     text: ['nvidia/nemotron-3.5-lightning-30b-a3b'],
     sees: ['nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', 'nvidia/nemotron-3.5-super-vl-120b-a12b'],
+    drives: ['nvidia/nemotron-3.5-super-vl-120b-a12b'],
     more: { reasoning_effort: 'none' },
   },
   openrouter: {
@@ -30,6 +32,7 @@ const CLOUDS: Record<Provider, { name: string; base: string; text: string[]; see
     base: 'https://openrouter.ai/api/v1',
     text: ['nvidia/nemotron-3.5-lightning:free', 'z-ai/glm-5.3:free'],
     sees: ['google/gemma-4-26b-a4b-it:free', 'google/gemma-4-31b-it:free', 'nvidia/nemotron-3.5-super-vl:free'],
+    drives: ['nvidia/nemotron-3.5-super-vl:free', 'z-ai/glm-5.3:free'],
     more: { reasoning_effort: 'none' },
   },
   google: {
@@ -37,6 +40,7 @@ const CLOUDS: Record<Provider, { name: string; base: string; text: string[]; see
     base: 'https://generativelanguage.googleapis.com/v1beta/openai',
     text: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
     sees: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
+    drives: ['gemini-3.8-flash'],
     more: { reasoning_effort: 'low', max_tokens: 2000 }, // it can't stop thinking, and that counts as length
   },
   claude: {
@@ -90,7 +94,7 @@ export function keyOwner(key: string): Provider | null {
 export const cloudNames = (link: PhoneLink, pc: AiKeys = pcKeys()): string[] => [...new Set(routes(link, pc, [], null, false).map((r) => r.name))];
 
 /** Everything that may answer, in the order to try it. Your own key wins over the PC's. Never a paid AI you didn't switch on. */
-export function routes(link: PhoneLink, pc: AiKeys, messages: Msg[], image: string | null, gemma: boolean, extra: object = {}): Route[] {
+export function routes(link: PhoneLink, pc: AiKeys, messages: Msg[], image: string | null, gemma: boolean, extra: object = {}, pilot = false): Route[] {
   const cloud: Route[] = [];
   const add = (name: string, o: Other, more: object = {}) => {
     const body: Record<string, unknown> = { ...extra, ...more, model: o.model, messages: withImage(messages, image) };
@@ -109,7 +113,8 @@ export function routes(link: PhoneLink, pc: AiKeys, messages: Msg[], image: stri
   const free = FREE.filter((p) => !link.off.includes(p));
   for (const p of link.paid && link.paid !== 'other' ? [link.paid, ...free] : free) {
     const key = link[p] || pc[p];
-    if (key) for (const model of image ? CLOUDS[p].sees : CLOUDS[p].text) add(CLOUDS[p].name, { base: CLOUDS[p].base, key, model }, CLOUDS[p].more);
+    const models = (pilot && CLOUDS[p].drives) || (image ? CLOUDS[p].sees : CLOUDS[p].text);
+    if (key) for (const model of models) add(CLOUDS[p].name, { base: CLOUDS[p].base, key, model }, CLOUDS[p].more);
   }
   if (!gemma) return cloud;
   return link.gemmaFirst ? [{ name: 'Gemma' }, ...cloud] : [...cloud, { name: 'Gemma' }];
@@ -154,7 +159,7 @@ async function* native(command: string, args: object, signal: AbortSignal): Asyn
     for (;;) {
       signal.throwIfAborted();
       while (got.length) yield got.shift()!;
-      if (failed) throw new Error(String((failed as Error).message ?? failed));
+      if (failed) throw new Error(errorText(failed));
       if (over) return;
       await new Promise<void>((r) => (wake = r));
     }
@@ -213,9 +218,12 @@ export async function* answer(route: Route, messages: Msg[], image: string | nul
   }
 }
 
+/** An error's own words. Android's plugins reject with an object that isn't an Error: String() of it says nothing. */
+export const errorText = (e: unknown): string => String((e as Error)?.message ?? e);
+
 /** Why it didn't answer, in words that say what to do. */
 export function why(name: string, e: unknown): string {
-  const m = String((e as Error)?.message ?? e);
+  const m = errorText(e);
   if (/^40[13]$/.test(m) || (name === 'Google' && m === '400')) return `${name} didn’t accept the key. Copy it again, or make a new one. A brand-new key can take a minute to start working.`;
   if (/^4(00|29)$/.test(m) && /^(Claude|OpenAI)$/.test(name)) return `${name} refused. Check that you have enough credits there, then try again.`;
   if (m === '402') return `${name} says this key is out of credit.`;
@@ -251,5 +259,5 @@ export async function warmGemma(link: PhoneLink): Promise<void> {
 }
 export const gemmaGet = (): Promise<void> => invoke('plugin:ultronbrain|gemmaget');
 export const gemmaDelete = (): Promise<void> => invoke('plugin:ultronbrain|gemmadelete');
-export const openKeyPage = (page: Provider): Promise<void> => invoke('plugin:ultronbrain|open', { page });
+export const openKeyPage = (page: Provider | 'star'): Promise<void> => invoke('plugin:ultronbrain|open', { page });
 export const pasteKey = async (): Promise<string> => (await invoke<{ text?: string }>('plugin:ultronbrain|paste')).text ?? '';
