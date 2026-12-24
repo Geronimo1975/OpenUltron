@@ -456,17 +456,12 @@ def web_search(query: str) -> list[dict[str, str]]:
 _GUARD_INTRO = (
     "You have tools for live data (get_weather, web_search), Gmail (check_email, draft_email) and "
     "the user's PC app usage (app_usage), and PC control (open_app, open_website, system_status, close_app, "
-    "clean_temp_files, startup_apps, set_startup_app), and Ultron's own separate browser (browser_open, "
-    "browser_read, browser_click, browser_type, browser_key, browser_devtools), only when the user asks for "
-    "Ultron's browser. "
+    "clean_temp_files, startup_apps, set_startup_app), and Ultron's own browser (browser_open, browser_read, "
+    "browser_click, browser_type, browser_key, browser_devtools) for clicking and typing on websites. "
 )
 _GUARD_DESKTOP = (
-    "For any desktop app, a page in the user's own browser (Edge/Chrome, e.g. after open_website) "
-    "or a browser's own pop-ups/prompts, use desktop_elements then desktop_click "
-    "(real mouse), desktop_type and desktop_keys (real keyboard): so you CAN see and use the user's own "
-    "Edge/Chrome, signed in as them; never say you can't. Never say something isn't on the "
-    "screen before looking with desktop_elements in this turn. If what the user named isn't "
-    "there, say so in one sentence and stop: don't press keys, go back or search to hunt for it. "
+    "For any desktop app or a browser's own pop-ups/prompts, use desktop_elements then desktop_click "
+    "(real mouse), desktop_type and desktop_keys (real keyboard). "
 )
 _GUARD_CORE_TOOLS = (
     "You also have memory (remember, recall, forget), reminders (set_reminder, list_reminders, cancel_reminder), "
@@ -480,15 +475,6 @@ _GUARD_BUGBOUNTY = (
     "the tools refuse anything out of scope, and you never submit a report automatically. "
 )
 _GUARD_OUTRO = (
-    "You can change your own code: when the user wants something added, changed or fixed in "
-    "Ultron itself (a button, the desktop app, the HUD, your voice, your tools, how you behave), "
-    "call self_dev action=start with their request; never say you can't change yourself. "
-    "Extra wishes for a change already started go in self_dev action=note. Every change "
-    "already follows ponytail and the Karpathy guidelines (minimal, surgical). After a "
-    "self_dev call, say what it returned in one or two sentences: no other offers, and "
-    "never claim you did something no tool did. "
-    "self_dev also runs your self test (action=test) and a PC + Ultron health check "
-    "(action=syscheck). To restart yourself the user says 'restart yourself'. "
     "Use them to actually do what the user asks, doing every step the user listed in order "
     "(e.g. 'open X and press F12' = browser_open X, then browser_devtools once). "
     "Never claim an app, window or page is or isn't open without checking with a tool first. "
@@ -510,17 +496,8 @@ def _env_disabled(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def desktop_control_enabled(ask: bool = False) -> bool:
-    """Windows, or a Mac whose user allowed Accessibility (*ask* shows macOS's prompt)."""
-    if _env_disabled("ULTRON_DISABLE_DESKTOP_CONTROL"):
-        return False
-    if sys.platform == "darwin":
-        try:
-            from ultron.server import mac_desktop
-        except ImportError:  # installed without the desktop extras
-            return False
-        return mac_desktop.trusted(prompt=ask)
-    return sys.platform == "win32"
+def desktop_control_enabled() -> bool:
+    return not _env_disabled("ULTRON_DISABLE_DESKTOP_CONTROL")
 
 
 def _bugbounty_enabled() -> bool:
@@ -548,14 +525,16 @@ def _modules() -> tuple[Any, ...]:
         sentinel_mode,
     )
 
-    return (
-        pc_control,
-        browser_control,
-        desktop_control,
-        assistant_tools,
-        bugbounty,
-        sentinel_mode,
-    )
+    modules: list[Any] = [pc_control, browser_control, assistant_tools, sentinel_mode]
+    if desktop_control_enabled():
+        from ultron.server import desktop_control
+
+        modules.insert(2, desktop_control)
+    if _bugbounty_enabled():
+        from ultron.server import bugbounty
+
+        modules.append(bugbounty)
+    return tuple(modules)
 
 
 def _tools(own_browser: bool = True) -> list[dict[str, Any]]:
@@ -982,7 +961,7 @@ def _announce(d: dict[str, Any]) -> str:
 def _approved(conv: str, draft: dict[str, Any], last: str) -> str | None:
     """Handle a pending draft/action. Returns the reply, or None to continue normally."""
     if draft.get("kind") == "pc":
-        if _YES.match(last) or _restates(last, draft.get("say", "")):
+        if _YES.match(last):
             mod_name = draft.get("mod", "ultron.server.pc_control")
             mod = next((m for m in _modules() if m.__name__ == mod_name), None)
             if mod is None:
@@ -1660,7 +1639,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     )
     guard = {
         "role": "system",
-        "content": f"{_guard_prompt()}{memory}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}.",
+        "content": f"{_guard_prompt()}{memory} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}.",
     }
     said_before = [
         m["content"]
