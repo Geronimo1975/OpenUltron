@@ -545,26 +545,17 @@ def _modules() -> tuple[Any, ...]:
         assistant_tools,
         browser_control,
         pc_control,
-        self_dev,
         sentinel_mode,
     )
 
-    modules: list[Any] = [
+    return (
         pc_control,
         browser_control,
+        desktop_control,
         assistant_tools,
+        bugbounty,
         sentinel_mode,
-        self_dev,
-    ]
-    if desktop_control_enabled():
-        from ultron.server import desktop_control
-
-        modules.insert(2, desktop_control)
-    if _bugbounty_enabled():
-        from ultron.server import bugbounty
-
-        modules.append(bugbounty)
-    return tuple(modules)
+    )
 
 
 def _tools(own_browser: bool = True) -> list[dict[str, Any]]:
@@ -2116,23 +2107,6 @@ def ultron_bugbounty(request: Request) -> dict[str, Any]:
     return bugbounty.summary()
 
 
-@ultron_router.post("/v1/ultron/vision")
-def ultron_vision(request: Request, on: bool, mini: bool = False) -> dict[str, Any]:
-    """The HUD reports vision mode, and whether its window should float small (desktop app)."""
-    _check(request)
-    _VISION.update(on=on, mini=on and mini)
-    return {"on": _VISION["on"], "mini": _VISION["mini"]}
-
-
-@ultron_router.post("/v1/ultron/pilot")
-def ultron_pilot(request: Request, on: bool) -> dict[str, Any]:
-    """The HUD's Pilot button and the tray menu turn Pilot mode on or off."""
-    _check(request)
-    from ultron.server import pilot_mode
-
-    return {"say": _pilot(on), "on": pilot_mode.STATE["on"]}
-
-
 @ultron_router.post("/v1/ultron/sentinel")
 def ultron_sentinel(request: Request, on: bool = True) -> dict[str, Any]:
     """Settings switch between the orb and the humanoid Sentinel look."""
@@ -2141,345 +2115,6 @@ def ultron_sentinel(request: Request, on: bool = True) -> dict[str, Any]:
 
     sentinel_mode.set_look("humanoid" if on else "orb")
     return sentinel_mode.presence()
-
-
-def machine_stats(sample: float | None = None) -> dict[str, Any]:
-    """CPU, RAM, GPU (NVIDIA), the brain's model and speed, and uptime."""
-    import shutil
-    import subprocess
-
-    import psutil
-
-    mem = psutil.virtual_memory()
-    out: dict[str, Any] = {
-        "cpu": psutil.cpu_percent(sample),
-        "ram_used": round(mem.used / 2**30, 1),
-        "ram_total": round(mem.total / 2**30, 1),
-        "model": _BRAIN["model"],
-        "reply_ms": _BRAIN["ms"],
-        "uptime_s": int(time.time() - _STARTED),
-    }
-    if smi := shutil.which("nvidia-smi"):  # NVIDIA only; others just show no GPU row
-        try:
-            q = "name,utilization.gpu,memory.used,memory.total"
-            line = subprocess.run(
-                [smi, f"--query-gpu={q}", "--format=csv,noheader,nounits"],
-                capture_output=True,
-                text=True,
-                timeout=3,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            ).stdout.splitlines()[0]
-            name, util, used, total = (x.strip() for x in line.split(","))
-            out["gpu"] = {
-                "name": name.replace("NVIDIA GeForce ", ""),
-                "util": float(util),
-                "vram_used": round(float(used) / 1024, 1),
-                "vram_total": round(float(total) / 1024, 1),
-            }
-        except (OSError, IndexError, ValueError, subprocess.SubprocessError):
-            pass
-    return out
-
-
-@ultron_router.get("/v1/ultron/stats")
-def ultron_stats(request: Request) -> dict[str, Any]:
-    """Live stats plus the self test and system check, for the HUD. Read-only."""
-    _check(request)
-    from ultron.server import self_dev
-
-    return {
-        **machine_stats(),
-        **self_dev.board(),
-        "activity": self_dev.activity(),
-        "actions": recent_actions(5),  # already redacted when logged
-    }
-
-
-@ultron_router.get("/v1/ultron/selfdev")
-def ultron_selfdev(request: Request) -> dict[str, Any]:
-    """The current self-dev job (experimental): request, state, plan, checks."""
-    _check(request)
-    from ultron.server import self_dev
-
-    return self_dev.status()
-
-
-@ultron_router.get("/v1/ultron/voice")
-def ultron_voice(request: Request) -> dict[str, Any]:
-    """Voice ID state for the setup screen: learned yet, and the lines to read."""
-    _check(request)
-    from ultron import voice_id
-
-    return {"enrolled": voice_id.PRINT.exists(), "lines": voice_id.LINES}
-
-
-@ultron_router.post("/v1/ultron/voice")
-async def ultron_voice_learn(request: Request) -> dict[str, Any]:
-    """Learn the owner's voice from the recorded lines (multipart, one file each)."""
-    _check(request)
-    import asyncio
-    import io
-
-    from faster_whisper.audio import decode_audio
-
-    from ultron import voice_id
-
-    form = await request.form()
-    files = [f for f in form.values() if hasattr(f, "read")][:5]
-    clips = []
-    for f in files:
-        data = await f.read()
-        if len(data) > 5_000_000:
-            raise HTTPException(status_code=413, detail="Recording too long")
-        clips.append(await asyncio.to_thread(decode_audio, io.BytesIO(data)))
-    short = sum(len(c) < voice_id.SR * 1.5 for c in clips)
-    if len(clips) < 3 or short:
-        raise HTTPException(
-            status_code=400, detail="Need 3 recordings of at least 1.5 seconds"
-        )
-    if not await asyncio.to_thread(voice_id.ensure_model):
-        raise HTTPException(status_code=503, detail="Voice model unavailable")
-    await asyncio.to_thread(voice_id.enroll, clips)
-    return {"enrolled": True}
-
-
-@ultron_router.post("/v1/ultron/voice/check")
-async def ultron_voice_check(
-    request: Request, rate: int = 16000, conv: str | None = None
-) -> dict[str, Any]:
-    """Is this the owner talking? Body: raw 16-bit mono PCM at `rate` Hz (no decoding,
-    so it's fast: the window checks each sentence its browser ears heard)."""
-    _check(request)
-    import asyncio
-
-    import numpy as np
-
-    from ultron import voice_id
-
-    if not voice_id.active():
-        return {"owner": True, "score": None}
-    if not 8000 <= rate <= 96000:
-        raise HTTPException(
-            status_code=400, detail="Sample rate must be between 8000 and 96000 Hz"
-        )
-
-    max_bytes = rate * 2 * 30  # 16-bit mono PCM, at most 30 seconds
-    content_length = request.headers.get("content-length")
-    if content_length is not None:
-        try:
-            if int(content_length) > max_bytes:
-                raise HTTPException(status_code=413, detail="Clip too long")
-        except ValueError:
-            raise HTTPException(
-                status_code=400, detail="Invalid Content-Length"
-            ) from None
-
-    # Do not call request.body(): it buffers the entire upload before a size
-    # check, allowing an oversized request to consume unbounded memory.
-    body = bytearray()
-    async for chunk in request.stream():
-        if len(body) + len(chunk) > max_bytes:
-            raise HTTPException(status_code=413, detail="Clip too long")
-        body.extend(chunk)
-
-    pcm = np.frombuffer(bytes(body[: len(body) // 2 * 2]), np.int16).astype(np.float32)
-    clip = (
-        np.interp(  # resample to 16 kHz
-            np.arange(0, len(pcm), rate / voice_id.SR), np.arange(len(pcm)), pcm / 32768
-        ).astype(np.float32)
-        if len(pcm)
-        else np.zeros(0, np.float32)
-    )
-    try:
-        score = await asyncio.to_thread(voice_id.score, clip)
-    except Exception:  # a broken model must never make Ultron deaf
-        logger.warning("Voice check failed", exc_info=True)
-        score = None
-    if score is None and _confirm_pending(conv):
-        # A short "yes" can't be told apart from someone else's, and right now a yes
-        # sends, posts or runs something: only a voice we could judge may answer (#81).
-        logger.info(
-            "Voice check %.1f s: too short while a yes is pending",
-            len(clip) / voice_id.SR,
-        )
-        return {"owner": False, "score": None, "too_short": True}
-    owner = score is None or score >= voice_id.THRESHOLD
-    if score is not None and owner and conv in _DRAFTS:
-        _OWNER_MATCH[conv] = (_DRAFTS[conv].get("ts"), time.time())
-    logger.info(
-        "Voice check %.1f s: score %s, owner %s", len(clip) / voice_id.SR, score, owner
-    )
-    return {"owner": owner, "score": score}
-
-
-@ultron_router.delete("/v1/ultron/voice")
-def ultron_voice_forget(request: Request) -> dict[str, Any]:
-    _check(request)
-    from ultron import voice_id
-
-    return {"forgot": voice_id.forget()}
-
-
-@ultron_router.get("/v1/ultron/owner")
-def ultron_owner_get(request: Request) -> dict[str, bool]:
-    _check(request)
-    from ultron import owner_lock
-
-    return {"locked": owner_lock.locked()}
-
-
-@ultron_router.post("/v1/ultron/owner")
-def ultron_owner_set(request: Request) -> dict[str, Any]:
-    """Turn the owner lock on; return the key once so this window keeps acting
-    as owner. Local only (see _check); the key is never logged or committed."""
-    _check(request)
-    from ultron import owner_lock
-
-    return {"locked": True, "key": owner_lock.enable()}
-
-
-@ultron_router.delete("/v1/ultron/owner")
-def ultron_owner_del(request: Request) -> dict[str, bool]:
-    _check(request)
-    from ultron import owner_lock
-
-    owner_lock.disable()
-    return {"locked": False}
-
-
-def _local_only(request: Request) -> None:
-    from ultron import phone_link
-
-    if not phone_link.is_local(request.headers):
-        raise HTTPException(status_code=403, detail="Only from this PC")
-
-
-def _tailnet_address() -> str | None:
-    """https://<this PC>.<tailnet>.ts.net when Tailscale is running, else None."""
-    import shutil
-    import subprocess
-
-    exe = shutil.which("tailscale") or r"C:\Program Files\Tailscale\tailscale.exe"
-    try:
-        out = subprocess.run(
-            [exe, "status", "--json"], capture_output=True, text=True, timeout=5
-        )
-        name = json.loads(out.stdout)["Self"]["DNSName"].rstrip(".")
-        return f"https://{name}" if name else None
-    except Exception:
-        return None
-
-
-@ultron_router.get("/v1/ultron/phone")
-def ultron_phone_get(request: Request) -> dict[str, Any]:
-    _check(request)
-    from ultron import phone_link
-
-    return {"paired": phone_link.paired()}
-
-
-@ultron_router.post("/v1/ultron/phone")
-def ultron_phone_pair(request: Request) -> dict[str, Any]:
-    """Make (or show again) the phone pairing key. Only from this PC, never the phone."""
-    _check(request)
-    _local_only(request)
-    from ultron import phone_link
-
-    return {"paired": True, "key": phone_link.pair(), "address": _tailnet_address()}
-
-
-@ultron_router.get("/v1/ultron/phone/keys")
-def ultron_phone_keys(request: Request, response: Response) -> dict[str, Any]:
-    """The PC's AI keys, so its paired phone also works away from the PC.
-
-    Only for a request carrying the pairing key, even from this PC, and only the
-    brain's keys: mail, Telegram and calendar secrets in the same file never leave.
-    """
-    _check(request)
-    from ultron import phone_link
-    from ultron.server.cloud_router import _load_keys
-
-    if not phone_link.verify(request.headers.get(phone_link.HEADER)):
-        raise HTTPException(status_code=403, detail="Only for the paired phone")
-    response.headers["Cache-Control"] = "no-store"
-    saved = _load_keys()
-    provider = os.environ.get("ULTRON_PROVIDER", "").strip().lower()
-    names = {"nvidia": "nvidia", "openrouter": "openrouter", "gemini": "google"}
-    names |= {"claude": "claude", "openai": "openai"}
-    out: dict[str, Any] = {
-        phone: os.environ.get(PROVIDERS[name][1]) or saved.get(PROVIDERS[name][1], "")
-        for name, phone in names.items()
-    }
-    if provider in PROVIDERS and provider not in names:
-        url, headers, model = _endpoint(BRAIN_MODEL)
-        key = headers["Authorization"].removeprefix("Bearer ")
-        if url.startswith("https://") and key:  # a server on this PC is no use away
-            base = url.removesuffix("/chat/completions")
-            out["other"] = {"base": base, "key": key, "model": model}
-    return out
-
-
-@ultron_router.delete("/v1/ultron/phone")
-def ultron_phone_unpair(request: Request) -> dict[str, bool]:
-    _check(request)
-    _local_only(request)
-    from ultron import phone_link
-
-    phone_link.unpair()
-    return {"paired": False}
-
-
-def _history_file():  # noqa: ANN202
-    from ultron.core.paths import get_config_dir
-
-    return get_config_dir() / "ultron_history.jsonl"
-
-
-def _history_tail(limit: int) -> list[dict[str, Any]]:
-    path = _history_file()
-    if not path.exists():
-        return []
-    # ponytail: reads the whole file; fine for years of chat at a few KB/day.
-    lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
-    return [json.loads(x) for x in lines if x.strip()]
-
-
-@ultron_router.get("/v1/ultron/history")
-def ultron_history(request: Request, limit: int = 60) -> dict[str, Any]:
-    """The chat both the PC and the phone see (newest last)."""
-    _check(request)
-    return {"entries": _history_tail(max(1, min(limit, 500)))}
-
-
-@ultron_router.post("/v1/ultron/history")
-def ultron_history_add(request: Request, body: dict[str, Any]) -> dict[str, int]:
-    """Append chat lines (the PC after each reply, the phone when it reconnects).
-    Each line has a client-made id, so a retried upload is not stored twice."""
-    _check(request, json_body=True)
-    seen = {e.get("id") for e in _history_tail(2000)}
-    added = []
-    for e in (body.get("entries") or [])[:200]:
-        if not isinstance(e, dict) or e.get("role") not in ("user", "ultron"):
-            continue
-        text, eid = e.get("text"), str(e.get("id") or "")[:64]
-        if not isinstance(text, str) or not text.strip() or not eid or eid in seen:
-            continue
-        seen.add(eid)
-        added.append(
-            {
-                "id": eid,
-                "ts": float(e.get("ts") or time.time()),
-                "role": e["role"],
-                "text": text[:4000],
-                "from": "phone" if e.get("from") == "phone" else "pc",
-            }
-        )
-    if added:
-        path = _history_file()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
-            f.writelines(json.dumps(a, ensure_ascii=False) + "\n" for a in added)
-    return {"added": len(added)}
 
 
 @ultron_router.get("/v1/ultron/presence")
@@ -2516,24 +2151,12 @@ def ultron_events(
         assistant_tools._HUD_LISTENING["at"] = _time.time()
     # A HUD tab that isn't listening leaves events for the desktop app to speak.
     take = client != "hud" or listening
-    from ultron import owner_lock
-    from ultron.server import pilot_mode, sentinel_mode
+    from ultron.server import sentinel_mode
 
     return {
         "events": assistant_tools.pop_events() if take else [],
         "hud_listening": _time.time() - assistant_tools._HUD_LISTENING["at"] < 8,
         "look": sentinel_mode.look(),
-        "restart_at": _RESTART["at"],
-        "voice_setup_at": _VOICE_SETUP["at"],
-        "vision_at": _VISION["at"],
-        "vision_on": _VISION["on"],
-        "vision_mini": _VISION["mini"],
-        "pilot_on": pilot_mode.active(),
-        "pilot_status": pilot_mode.STATE["status"],
-        "pilot_step": pilot_mode.STATE["step"],
-        "pilot_since": pilot_mode.STATE["since"],
-        "pilot_took": pilot_mode.STATE["took"],
-        "owner_lock": owner_lock.locked(),
     }
 
 

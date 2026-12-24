@@ -395,25 +395,6 @@ def report_state(state: str) -> None:
     threading.Thread(target=post, daemon=True).start()
 
 
-def owner_voice(audio: np.ndarray) -> bool:
-    """Ask the server whether the owner said this. Unlike the local voice_id check,
-    it refuses a clip too short to judge while a send or PC action waits for a yes (#81)."""
-    pcm = (np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes()
-    try:
-        r = httpx.post(
-            f"{API}/v1/ultron/voice/check",
-            params={"rate": SR, "conv": "desktop"},
-            content=pcm,
-            headers={"Content-Type": "application/octet-stream"},
-            timeout=5,
-        )
-        r.raise_for_status()
-        return r.json().get("owner") is not False
-    except Exception as exc:
-        log.warning("Voice check failed, checking locally: %s", exc)
-        return voice_id.is_owner(audio)
-
-
 # -- voice out ------------------------------------------------------------------------
 
 # PortAudio is reset after a mic error; playback must not run while that happens.
@@ -421,20 +402,13 @@ AUDIO_LOCK = threading.Lock()
 
 
 def _words(text: str) -> list[str]:
-    return [w for w in re.findall(r"[\w']+", text.lower()) if len(w) > 2]
+    return [w for w in re.findall(r"[a-z0-9']+", text.lower()) if len(w) > 2]
 
 
 def is_echo(heard: str, said: list[str]) -> bool:
     """Most of what was heard is words Ultron just spoke."""
     words, spoken = _words(heard), set(_words(" ".join(said)))
     return len(words) >= 2 and sum(w in spoken for w in words) >= 0.7 * len(words)
-
-
-def is_barge_in(heard: str, said: list[str]) -> bool:
-    """The user talking over Ultron: 3+ real words, under 30% of them its own. Whisper
-    invents words from short noise ("I'm sorry, I'm sorry"), so two isn't enough."""
-    words, spoken = _words(heard), set(_words(" ".join(said)))
-    return len(words) >= 3 and sum(w in spoken for w in words) < 0.3 * len(words)
 
 
 class Mouth:
@@ -626,7 +600,7 @@ class Brain:
                         break
                     full += delta
                     pending += delta
-                    while m := re.match(_SENTENCE, pending):
+                    while m := re.match(r"^([\s\S]*?[.!?…।])(\s+)", pending):
                         self.mouth.say(_persona(m.group(1)))
                         pending = pending[m.end() :]
         except Exception as exc:
@@ -874,11 +848,6 @@ class Ears:
                 self.app.mouth.say("Yes, sir?")
                 self.app.conversing = True
             return
-        if not owner_voice(audio):
-            log.info("Ignored: not the owner's voice")
-            return
-        if _LEARN.search(text):
-            open_hud()
         if self.app.mouth.echo(text):
             log.info("Ignored: Ultron's own voice")
             return
@@ -1077,46 +1046,6 @@ def open_hud() -> None:
     except BaseException:
         _release_hud_launch_guard(guard)
         raise
-
-
-_HUD_RECT: list[int] = []  # where the HUD window was before it floated
-
-
-def float_hud(on: bool) -> None:
-    """Vision mode while Ultron works on the PC: shrink the HUD window to a small camera
-    that stays on top of every app (drag it by its title bar), then put it back."""
-    # shortcut: Wayland can't pin or move another app's window; macOS can't pin it on top
-    if not IS_WIN:
-        return
-    from ctypes import wintypes
-
-    user32, hwnd = ctypes.windll.user32, _hud_window()
-    if not hwnd or on == bool(_HUD_RECT):
-        return
-    flags = 0x0010 | 0x0040  # SWP_NOACTIVATE | SWP_SHOWWINDOW: never steal focus
-    pos = (
-        ctypes.WINFUNCTYPE(  # typed, so HWND_TOPMOST (-1) reaches Windows as a pointer
-            wintypes.BOOL,
-            wintypes.HWND,
-            wintypes.HWND,
-            *[ctypes.c_int] * 4,
-            wintypes.UINT,
-        )(("SetWindowPos", user32))
-    )
-    if on:
-        r = wintypes.RECT()
-        user32.GetWindowRect(hwnd, ctypes.byref(r))
-        _HUD_RECT[:] = [r.left, r.top, r.right - r.left, r.bottom - r.top]
-        user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE: un-maximize first
-        work = wintypes.RECT()
-        user32.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)  # SPI_GETWORKAREA
-        k = user32.GetDpiForSystem() / 96
-        w, h = round(400 * k), round(290 * k)
-        x, y = work.right - w - round(16 * k), work.bottom - h - round(16 * k)
-        pos(hwnd, -1, x, y, w, h, flags)  # HWND_TOPMOST
-    else:
-        pos(hwnd, -2, *_HUD_RECT, flags)  # HWND_NOTOPMOST
-        _HUD_RECT.clear()
 
 
 def orb_frames(state: str, size: int):
@@ -1466,21 +1395,8 @@ class UltronApp:
             return
         self.state = state
         report_state(state)
-        if not IS_MAC:  # there the widget's loop does it (sync_tray)
-            self._paint_tray()
-
-    def _paint_tray(self) -> None:
-        self.icon.icon = self._image(self.COLORS[self.state or "starting"])
-        self.icon.title = self.TIPS[self.state or "starting"]
-
-    def sync_tray(self) -> None:
-        """macOS crashes an app that touches its menu bar from another thread, so the
-        tray icon follows the state from the widget's loop, on the main thread."""
-        look = (self.state, bool(self.pilot))
-        if self.icon is not None and look != self.tray_look:
-            self.tray_look = look
-            self._paint_tray()
-            self.icon.update_menu()
+        self.icon.icon = self._image(self.COLORS[state])
+        self.icon.title = self.TIPS[state]
 
     def _events(self) -> None:
         """Speak reminders / morning brief and pause while the HUD listens."""
@@ -1662,27 +1578,8 @@ def watchdog() -> None:
         if len(crashes) > 5:  # crashing over and over: stop instead of looping forever
             log.error("Ultron desktop keeps crashing; giving up")
             return
+        args = [a for a in args if a != "--open"]  # the window is already open
         time.sleep(3)
-
-
-_LOCK: list = []  # macOS, Linux: the open lock file, held while the app runs
-
-
-def already_running() -> bool:
-    """True when another copy of the desktop app holds the lock."""
-    if IS_WIN:
-        ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\UltronDesktop")
-        return ctypes.windll.kernel32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
-    import fcntl
-
-    f = open(HOME_DIR / "desktop.lock", "w")  # noqa: SIM115 -- held until exit
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        return True
-    _LOCK.append(f)
-    return False
 
 
 def main() -> None:

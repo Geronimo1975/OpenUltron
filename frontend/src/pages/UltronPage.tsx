@@ -158,23 +158,9 @@ function systemPrompt(s: Settings, brief = false): string {
       : 'Reply thoroughly but conversationally, in short spoken sentences.';
   const other = LANGUAGES.find((l) => l.tag === s.lang);
   const language =
-    other && s.lang !== 'pt-BR'
-      ? `Always reply in ${other.name}, whatever language the request is in.`
-      : s.lang === 'pt-BR'
-      ? 'Always reply in Brazilian Portuguese, whatever language the request is in. Address the user as "senhor".'
-      : s.lang === 'hi-IN'
+    s.lang === 'hi-IN'
       ? 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).'
-      : // Hindi in Latin letters ("haan sir") goes to the English voice and comes out mangled.
-        'Reply in English. If the user speaks Hindi or Hinglish, reply in simple Hindi written in Devanagari script ' +
-        '(keep English tech words in Latin letters). Never write Hindi words in Latin letters: the voice cannot say them.';
-  if (brief)
-    return (
-      'You are Ultron, a calm, precise personal AI assistant speaking out loud. ' +
-      'Asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. Never call yourself Gemma. ' +
-      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} No markdown, lists or emoji. ` +
-      (s.callMe ? `Call the user "${s.callMe}" sometimes. ` : '') +
-      `It is ${new Date().toLocaleString()}.`
-    );
+      : 'Always reply in English, even if the user mixes in Hindi words.';
   return (
     'Your name is Ultron: a calm, confident, precise and highly capable personal AI assistant. You are speaking out loud. ' +
     'Never call yourself Nemotron, Qwen, Gemma or any model name, and never mention NVIDIA, Google or who trained you. ' +
@@ -412,26 +398,6 @@ export function UltronPage() {
     };
   }, [relink]);
   const [draft, setDraft] = useState('');
-  // Owner lock: when on, only this window can change or restart Ultron.
-  const [locked, setLocked] = useState(() => !!localStorage.getItem('ultron.owner'));
-  const toggleOwner = useCallback((on: boolean) => {
-    if (on) {
-      void fetch(hub() + '/v1/ultron/owner', { method: 'POST', headers: authHeaders() })
-        .then((r) => r.json())
-        .then((d) => {
-          if (d.key) localStorage.setItem('ultron.owner', d.key);
-          setLocked(true);
-        })
-        .catch(() => undefined);
-    } else {
-      void fetch(hub() + '/v1/ultron/owner', { method: 'DELETE', headers: authHeaders() })
-        .then(() => {
-          localStorage.removeItem('ultron.owner');
-          setLocked(false);
-        })
-        .catch(() => undefined);
-    }
-  }, []);
   type Finding = { severity: string; title: string; target: string; detail: string };
   type Bounty = { active: string | null; recent?: boolean; in_scope?: string[]; counts?: Record<string, number>; findings?: Finding[] };
   const [bounty, setBounty] = useState<Bounty>({ active: null });
@@ -445,33 +411,6 @@ export function UltronPage() {
         .catch(() => undefined);
     load();
     const id = setInterval(load, 15000);
-    return () => clearInterval(id);
-  }, []);
-
-  // Live machine + brain stats for the System card; CPU history drives its sparkline.
-  type Stats = {
-    cpu: number; ram_used: number; ram_total: number; model: string; reply_ms: number; uptime_s: number;
-    gpu?: { name: string; util: number; vram_used: number; vram_total: number };
-    test?: { state: string; done: number; total: number; section: string; at: number; end?: number; took?: number;
-      checks?: { name: string; ok: boolean; section: string }[] } | null;
-    activity?: string;
-    actions?: { ts: number; tool: string; args: string; result: string }[];
-    health?: { score: number; at: number; items: { name: string; score: number; detail: string }[] } | null;
-  };
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [cpuHist, setCpuHist] = useState<number[]>([]);
-  useEffect(() => {
-    const load = () =>
-      fetch(hub() + '/v1/ultron/stats', { headers: authHeaders() })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d: Stats | null) => {
-          if (!d) return;
-          setStats(d);
-          setCpuHist((h) => [...h, d.cpu].slice(-40));
-        })
-        .catch(() => undefined);
-    load();
-    const id = setInterval(load, 2500);
     return () => clearInterval(id);
   }, []);
 
@@ -535,21 +474,19 @@ export function UltronPage() {
 
   // Ultron's look (orb or humanoid) is saved on the server, so a voice command, this panel and the
   // Settings page agree. It is kept apart from the orb settings: switching must not restart the mic loop.
-  const [look, setLookState] = useState<Look>(() => (onPhone() && localStorage.getItem('ultron.look') === 'humanoid' ? 'humanoid' : 'orb'));
+  const [look, setLookState] = useState<Look>('orb');
   const lookRef = useRef<Look>('orb');
   lookRef.current = look;
   const setLook = (v: Look) => {
     setLookState(v);
-    if (onPhone()) return localStorage.setItem('ultron.look', v); // the phone's look is its own
-    fetch(`${hub()}/v1/ultron/sentinel?on=${v === 'humanoid'}`, { method: 'POST', headers: authHeaders() }).catch(() => undefined);
+    fetch(`/v1/ultron/sentinel?on=${v === 'humanoid'}`, { method: 'POST', headers: authHeaders() }).catch(() => undefined);
   };
 
   // The humanoid follows this window's voice, or the desktop app's wake-word voice when this window is idle.
   // It runs from the other local host name, so the browser gives it its own process: its heavy start-up
   // and rendering never stall this window.
   const humanoidRef = useRef<HTMLIFrameElement>(null);
-  // Phone: same origin is fine (the sandbox already gives the frame an opaque origin).
-  const humanoidOrigin = onPhone() ? '' : `${location.protocol}//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}`;
+  const humanoidOrigin = `${location.protocol}//${location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'}:${location.port}`;
   useEffect(() => {
     if (look !== 'humanoid') return;
     const DESKTOP: Record<string, string> = { hearing: 'listening', follow: 'listening', thinking: 'thinking', speaking: 'speaking' };
@@ -565,7 +502,7 @@ export function UltronPage() {
     };
     const fast = setInterval(push, 150);
     const slow = setInterval(() => {
-      fetch(hub() + '/v1/ultron/presence', { headers: authHeaders() })
+      fetch('/v1/ultron/presence', { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => { desktop = DESKTOP[d?.state] ?? 'idle'; push(true); })
         .catch(() => undefined);
@@ -849,14 +786,10 @@ export function UltronPage() {
         if (runId !== runIdRef.current) return resolve();
         const s = settingsRef.current;
         // Hindi needs a Hindi voice: an English one mangles it
-        const hindi = s.lang !== 'mr-IN' && /[\u0900-\u097f]/.test(text);
-        const own = hindi ? 'hi-IN' : s.lang.startsWith('en') ? '' : s.lang; // its voice, not an English one
-        // Android's WebView has no speechSynthesis: the phone's own voice instead.
-        if (onPhone()) return void speakNative(text, own || s.lang).catch(() => undefined).then(resolve);
-        const u = new SpeechSynthesisUtterance(text);
-        const v = own ? speechSynthesis.getVoices().find((x) => x.lang === own) : pickBrowserVoice(s.browserVoice);
+        const hindi = /[\u0900-\u097f]/.test(text);
+        const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice);
         if (v) u.voice = v;
-        if (own) u.lang = own;
+        if (hindi) u.lang = 'hi-IN';
         u.rate = s.rate;
         u.onend = u.onerror = () => resolve();
         speechSynthesis.speak(u);
@@ -972,7 +905,7 @@ export function UltronPage() {
           const blob = await audio;
           if (runId !== runIdRef.current) return;
           if (phaseRef.current !== 'speaking') go('speaking');
-          if (engine !== 'browser' && blob) await playKokoro(blob, runId);
+          if (s.engine !== 'browser' && blob) await playKokoro(blob, runId);
           else await playBrowser(clean, runId);
         });
       };
@@ -1023,7 +956,7 @@ export function UltronPage() {
         replyRef.current = cleanForSpeech(full);
         setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: shown }]);
         let m: RegExpMatchArray | null;
-        while ((m = pending.match(/^([\s\S]*?(?:[.!?…।؟۔](?=\s)|[。！？]))(\s*)/))) {
+        while ((m = pending.match(/^([\s\S]*?[.!?…।])(\s+)/))) {
           speak(m[1]);
           pending = pending.slice(m[0].length);
         }
@@ -1146,7 +1079,7 @@ export function UltronPage() {
       say({ role: 'ultron', text: shown });
       spokenRef.current = shown;
       go('speaking');
-      for (const part of shown.match(/[^.!?…।؟۔。！？]+[.!?…।؟۔。！？]*\s*/g) || [shown]) {
+      for (const part of shown.match(/[^.!?…।]+[.!?…।]*\s*/g) || [shown]) {
         if (runId !== runIdRef.current) return;
         if (s.engine !== 'browser') {
           const blob = await (s.engine === 'ultron'
@@ -1166,22 +1099,11 @@ export function UltronPage() {
   // them and the background desktop app keeps its mic off (no double answers).
   useEffect(() => {
     const tick = () => {
-      // While the setup records your voice the desktop app must not answer it either.
-      const listening = streamRef.current || tourRef.current !== null ? 1 : 0;
-      fetch(`${hub()}/v1/ultron/events?client=hud&listening=${listening}`, { headers: authHeaders() })
+      const listening = streamRef.current ? 1 : 0;
+      fetch(`/v1/ultron/events?client=hud&listening=${listening}`, { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
-          if (!onPhone() && (d?.look === 'humanoid' || d?.look === 'orb')) setLookState(d.look);
-          setPilot(d?.pilot_on ? d.pilot_status || 'ready' : '');
-          // "learn my voice" said to the desktop app: open the voice setup here
-          const at = d?.voice_setup_at ?? 0;
-          if (voiceSetupSeen.current >= 0 && at > voiceSetupSeen.current) setTour(VOICE);
-          voiceSetupSeen.current = at;
-          // "vision mode" / "exit vision mode", said here or to the desktop app
-          const va = d?.vision_at ?? 0;
-          // (the PC never opens the phone's camera: the phone hears its own commands)
-          if (!onPhone() && visionSeen.current >= 0 && va > visionSeen.current) setVision(!!d?.vision_on);
-          visionSeen.current = va;
+          if (d?.look === 'humanoid' || d?.look === 'orb') setLookState(d.look);
           for (const ev of d?.events ?? []) {
             if (phaseRef.current === 'idle' || phaseRef.current === 'listening') void announce(ev.text);
             else say({ role: 'system', text: ev.text });
@@ -1189,7 +1111,6 @@ export function UltronPage() {
         })
         .catch(() => undefined);
     };
-    pollRef.current = tick;
     tick(); // at once, so the saved look (orb or humanoid) shows on open
     const id = setInterval(tick, 4000);
     return () => clearInterval(id);
@@ -1585,42 +1506,12 @@ export function UltronPage() {
   }[phase];
 
   return (
-    <div
-      className={`jv ${onPhone() ? 'jv-phone' : ''} jv-${phase} jv-look-${look} ${vision && !onPhone() && visionFloat === 'none' ? 'jv-vision-full' : ''} ${vision && visionFloat === 'app' ? 'jv-vision-mini' : ''}`}
-      style={{ '--acc': accent } as React.CSSProperties}
-    >
-      {vision && onPhone() && <PhoneVision cam={cam} onCam={setCam} onExit={() => setVision(false)} onAsk={ask} />}
-      {vision && !onPhone() && (
-        <VisionMode
-          onExit={() => setVision(false)}
-          onFloat={setVisionFloat}
-          miniRef={visionMini}
-          busy={phase === 'thinking' || phase === 'speaking'}
-          onGesture={(g) => {
-            if (g === 'stop') interrupt(); // open palm held while Ultron talks
-            else void respond('What is this?'); // finger held up: ask about what's in view
-          }}
-        />
-      )}
-      {vision && !onPhone() && visionFloat === 'none' && (
-        <div className="jv-captions" aria-live="polite">
-          {[...log]
-            .filter((l) => l.role !== 'system')
-            .slice(-2)
-            .map((l, i) => (
-              <p key={i} className={`jv-cap jv-cap-${l.role}`}>
-                {l.text || '···'}
-              </p>
-            ))}
-        </div>
-      )}
+    <div className={`jv jv-${phase} jv-look-${look}`} style={{ '--acc': accent } as React.CSSProperties}>
       {look === 'humanoid' && (
-        <div className="jv-humanoid" style={covered ? { display: 'none' } : undefined} aria-hidden>
+        <div className="jv-humanoid" aria-hidden>
           <iframe ref={humanoidRef} src={`${humanoidOrigin}/sentinel/index.html`} title="Ultron humanoid" tabIndex={-1}
             // its own opaque origin: code it loads from the CDN can never call Ultron's API
-            sandbox="allow-scripts"
-            // Android shows a blank white page until it has loaded
-            style={{ visibility: 'hidden' }} onLoad={(e) => { e.currentTarget.style.visibility = 'visible'; }} />
+            sandbox="allow-scripts" />
         </div>
       )}
       <style>{CSS}</style>
@@ -1743,14 +1634,11 @@ export function UltronPage() {
       <main className="jv-stage">
         <aside className={`jv-panel jv-log ${folded.log ? 'jv-folded' : ''}`} aria-label="Transcript">
           <button className="jv-fold" onClick={() => fold('log')} aria-expanded={!folded.log}>
-            <h2>Transcript</h2>
-            {folded.log && <span className="jv-sum">{[...log].reverse().find((l) => l.role !== 'system' && l.text)?.text ?? 'No messages yet'}</span>}
-            <ChevronDown className="jv-chev" size={16} aria-hidden />
+            <h2>Transcript</h2><span aria-hidden>{folded.log ? '▸' : '▾'}</span>
           </button>
-          <div className="jv-body" inert={folded.log}>
-          <div ref={logRef} className="jv-log-body" aria-live="polite">
-            {!log.some((l) => l.role !== 'system') && <p className="jv-hint">{transcriptStandbyHint(!!settings.autoListen, !!settings.wakeWord)}</p>}
-            {log.map((l, i) => (l.role !== 'system' || isIgnoredNote(l.text)) && (
+          <div ref={logRef} className="jv-log-body" aria-live="polite" hidden={folded.log}>
+            {!log.some((l) => l.role !== 'system') && <p className="jv-hint">Press Space or tap the core, then speak. You can also type below.</p>}
+            {log.map((l, i) => l.role !== 'system' && (
               <p key={i} className={`jv-line jv-${l.role}`}>
                 <b>{l.role === 'user' ? 'You' : l.role === 'ultron' ? 'Ultron' : 'System'}</b>
                 {l.text || <span className="jv-dots" aria-label="thinking">···</span>}
@@ -1807,117 +1695,22 @@ export function UltronPage() {
           <p className="jv-live" aria-live="polite">{heardLive && `“${heardLive}”`}</p>
         </div>
 
-        <div className="jv-right">
         <aside className={`jv-panel jv-sys ${folded.sys ? 'jv-folded' : ''}`} aria-label="System status">
           <button className="jv-fold" onClick={() => fold('sys')} aria-expanded={!folded.sys}>
-            <h2>System</h2>
-            {folded.sys && stats && (
-              <span className="jv-sum jv-sum-meters">
-                <Meter mini label="CPU" pct={stats.cpu} />
-                <Meter mini label="RAM" pct={(100 * stats.ram_used) / stats.ram_total} />
-                {stats.gpu && <Meter mini label="GPU" pct={stats.gpu.util} />}
-              </span>
-            )}
-            <ChevronDown className="jv-chev" size={16} aria-hidden />
+            <h2>System</h2><span aria-hidden>{folded.sys ? '▸' : '▾'}</span>
           </button>
-          <div className="jv-body" inert={folded.sys}>
-          <div>
-          {stats && (
-            <div className="jv-meters">
-              <Meter label="CPU" pct={stats.cpu} value={`${Math.round(stats.cpu)}%`} spark={cpuHist} />
-              <Meter label="RAM" pct={(100 * stats.ram_used) / stats.ram_total} value={`${stats.ram_used} / ${stats.ram_total} GB`} />
-              {stats.gpu && <Meter label="GPU" pct={stats.gpu.util} value={`${Math.round(stats.gpu.util)}%`} />}
-              {stats.gpu && <Meter label="VRAM" pct={(100 * stats.gpu.vram_used) / stats.gpu.vram_total} value={`${stats.gpu.vram_used} / ${stats.gpu.vram_total} GB`} />}
-            </div>
-          )}
-          {stats?.health && (
-            <div className="jv-health">
-              <Ring pct={stats.health.score} label="health" />
-              <div className="jv-meters">
-                {stats.health.items.map((i) => (
-                  <div key={i.name} title={i.detail}><Meter label={i.name} pct={i.score} value={`${i.score}%`} warn="low" /></div>
-                ))}
-              </div>
-            </div>
-          )}
+          <div hidden={folded.sys}>
           <dl>
-            <dt>Model</dt>
-            <dd title={stats?.model}>{stats?.model ? stats.model.split('/').pop() : settings.model === 'ultron-free' ? 'Cloud · auto-fallback' : 'Local only'}</dd>
-            {stats?.gpu && <><dt>Graphics</dt><dd>{stats.gpu.name}</dd></>}
-            <dt>Speed</dt>
-            <dd>{!stats ? 'connecting…' : stats.reply_ms ? `${(stats.reply_ms / 1000).toFixed(1)} s to first word` : 'no reply yet'}</dd>
+            <dt>Brain</dt>
+            <dd>{settings.model === 'ultron-free' ? 'Cloud · auto-fallback' : 'Local only'}</dd>
             <dt>Ears</dt>
             <dd>{settings.ears === 'browser' ? `Browser · ${settings.lang}` : 'Whisper · local'}</dd>
             <dt>Voice</dt>
             <dd>{settings.engine === 'ultron' ? 'Ultron' : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice)?.name.replace(/^Microsoft /, '') || 'Browser' : `Kokoro · ${settings.kokoroVoice}`}</dd>
-            <dt>Uptime</dt>
-            <dd>{stats ? uptime(stats.uptime_s) : 'connecting…'}</dd>
           </dl>
-          </div>
-          </div>
-        </aside>
-
-        <aside className={`jv-panel jv-now ${folded.now ? 'jv-folded' : ''}`} aria-label="What Ultron is doing" aria-live="polite">
-          <button className="jv-fold" onClick={() => fold('now')} aria-expanded={!folded.now}>
-            <h2>Now</h2>
-            <span className="jv-sum"><span className={`jv-pulse jv-pulse-${phase}`} />{statusText}</span>
-            <ChevronDown className="jv-chev" size={16} aria-hidden />
-          </button>
-          <div className="jv-body" inert={folded.now}>
-          <div>
-            {stats?.activity && <p className="jv-activity">{stats.activity}</p>}
-            <ol className="jv-feed">
-              {(stats?.actions ?? []).map((a) => (
-                <li key={a.ts}>
-                  <b>{a.tool.replace(/_/g, ' ')}</b>
-                  <time>{ago(a.ts)}</time>
-                  <span title={a.result}>{a.result.replace(/^UNTRUSTED DATA from ([^:]+):.*/s, '$1')}</span>
-                </li>
-              ))}
-              {!stats?.actions?.length && <li className="jv-hint">Nothing yet. Ask me to do something.</li>}
-            </ol>
-          </div>
-          </div>
-        </aside>
-
-        {stats?.test && (stats.test.state === 'running' || Date.now() / 1000 - (stats.test.end ?? 0) < 3600) && (
-          <aside className={`jv-panel jv-test ${folded.test ? 'jv-folded' : ''}`} aria-label="Self test">
-            <button className="jv-fold" onClick={() => fold('test')} aria-expanded={!folded.test}>
-              <h2>Self test</h2>
-              <span className={`jv-sum jv-test-${stats.test.state}`}>
-                {stats.test.state === 'running' ? `${stats.test.done}${stats.test.total ? ` / ${stats.test.total}` : ''} · ${stats.test.section}` : `${stats.test.state} · ${stats.test.done} checks · ${Math.round(stats.test.took ?? 0)} s`}
-              </span>
-              <ChevronDown className="jv-chev" size={16} aria-hidden />
-            </button>
-            <div className="jv-body" inert={folded.test}>
-            <div>
-              <Meter
-                warn="none"
-                label={stats.test.state === 'running' ? `Running · ${stats.test.section}` : `Done · ${stats.test.state}`}
-                pct={stats.test.state === 'running' ? (stats.test.total ? (100 * stats.test.done) / stats.test.total : 50) : 100}
-                value={`${stats.test.done}${stats.test.total ? ` / ${stats.test.total}` : ''}`}
-              />
-              <ul className="jv-checks">
-                {(stats.test.checks ?? []).map((c, i) => (
-                  <li key={i} className={c.ok ? 'ok' : 'bad'} title={`${c.section}: ${c.name}`}>
-                    <span aria-label={c.ok ? 'passed' : 'failed'}>{c.ok ? '✓' : '✗'}</span>{c.name}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            </div>
-          </aside>
-        )}
-
-        {bounty.active && bounty.recent && (
-          <aside className={`jv-panel jv-bounty ${folded.bounty ? 'jv-folded' : ''}`} aria-label="Bug bounty">
-            <button className="jv-fold" onClick={() => fold('bounty')} aria-expanded={!folded.bounty}>
-              <h2>Hunt · {bounty.active}</h2>
-              {folded.bounty && <span className="jv-sum">{bounty.findings?.length ?? 0} findings</span>}
-              <ChevronDown className="jv-chev" size={16} aria-hidden />
-            </button>
-            <div className="jv-body" inert={folded.bounty}>
-            <div>
+          {bounty.active && (
+            <>
+              <h2 className="jv-sub-h">Bug bounty · {bounty.active}</h2>
               <div className="jv-sev-row">
                 {(['critical', 'high', 'medium', 'low', 'info'] as const)
                   .filter((sv) => bounty.counts?.[sv])
@@ -1935,11 +1728,10 @@ export function UltronPage() {
                   </li>
                 ))}
               </ul>
-            </div>
-            </div>
-          </aside>
-        )}
-        </div>
+            </>
+          )}
+          </div>
+        </aside>
       </main>
 
       <form className="jv-bar" onSubmit={sendTyped}>
@@ -2137,11 +1929,6 @@ export function UltronPage() {
                 <option value="en-GB">English (UK)</option>
                 <option value="en-US">English (US)</option>
                 <option value="hi-IN">Hindi (Ultron replies in Hindi)</option>
-                {LANGUAGES.map((l) => (
-                  <option key={l.tag} value={l.tag}>
-                    {l.native} ({l.name})
-                  </option>
-                ))}
               </select>
             </label>
 
@@ -2470,98 +2257,18 @@ const CSS = `
 .jv-rings g{transform-origin:200px 200px;will-change:transform}
 .jv-canvas{position:absolute;inset:0;width:100%;height:100%}
 .jv-humanoid{position:absolute;inset:0;z-index:0;pointer-events:none}
-.jv-mode-pills{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
-.jv-vis-pill{display:inline-flex;align-items:center;gap:8px;padding:9px 18px;border-radius:999px;border:1px solid var(--acc);
-  background:rgba(0,0,0,.45);color:#fff;font:600 13px/1 inherit;letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
-.jv-vis-pill:hover,.jv-vis-pill.jv-on{background:var(--acc);box-shadow:0 0 18px var(--acc)}
-.jv-icon-on{color:#fff;background:var(--acc)}
-.jv-vision-full{background:transparent}
-.jv-vision-full .jv-grid,.jv-vision-full .jv-humanoid{display:none}
-.jv-vision-full .jv-stage{pointer-events:none}
-.jv-vision-full .jv-stage>*{pointer-events:auto}
-.jv-vision-full .jv-core,.jv-vision-full .jv-panel,.jv-vision-full .jv-right,.jv-vision-full .jv-live,.jv-vision-full .jv-credit,.jv-vision-full .jv-sub{display:none}
-.jv-vision-full .jv-core-wrap{align-self:end;margin-bottom:6px}
-.jv-vision-full .jv-status{background:rgba(0,0,0,.55);padding:6px 12px;border-radius:999px}
-.jv-vision-mini>:not(.jv-vis){display:none!important}
-.jv-captions{position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:2;width:min(760px,86vw);
-  display:flex;flex-direction:column;gap:6px;align-items:center;pointer-events:none;text-align:center}
-.jv-cap{margin:0;padding:8px 14px;border-radius:12px;background:rgba(0,0,0,.62);color:#fff;font-size:17px;line-height:1.4;
-  max-height:5.6em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
-.jv-cap-user{font-size:14px;color:rgba(255,255,255,.75)}
 .jv-humanoid iframe{width:100%;height:100%;border:0;display:block}
 .jv-look-humanoid .jv-grid{display:none}
 .jv-look-humanoid .jv-core{display:none}
-
+.jv-look-humanoid .jv-stage{grid-template-columns:minmax(220px,300px) 1fr minmax(220px,300px)}
 .jv-look-humanoid .jv-core-wrap{align-self:end;margin-bottom:6px}
-
+.jv-look-humanoid .jv-log{align-self:start}
 .jv-look-humanoid{background:#030102;--panel:rgba(10,2,3,.28)}
 .jv-top,.jv-stage,.jv-bar{z-index:1}
-.jv-fold{display:flex;align-items:center;gap:10px;width:100%;min-height:28px;padding:0;border:0;background:none;color:var(--acc);cursor:pointer;font:inherit;text-align:left}
+.jv-fold{display:flex;justify-content:space-between;align-items:center;width:100%;padding:0;border:0;background:none;color:var(--acc);cursor:pointer;font:inherit}
 .jv-fold h2{margin:0!important}
-.jv-fold h2{flex:none}
-.jv-chev{margin-left:auto;flex:none;color:var(--muted);transition:transform .35s cubic-bezier(.2,.8,.2,1)}
-.jv-folded .jv-chev{transform:rotate(-90deg)}
-.jv-fold:hover .jv-chev{color:var(--acc)}
-.jv-sum{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:12px;animation:jv-fade .35s ease}
-.jv-sum-meters{display:flex;gap:10px;justify-content:flex-end}
-.jv-body{display:grid;grid-template-rows:minmax(0,1fr);flex:1;min-height:0;opacity:1;margin-top:12px;transition:grid-template-rows .4s cubic-bezier(.2,.8,.2,1),opacity .3s ease,margin-top .4s ease}
-.jv-body>*{min-height:0;overflow:hidden}
-.jv-body>.jv-log-body{overflow-y:auto}
-.jv-folded .jv-body{grid-template-rows:minmax(0,0fr);opacity:0;margin-top:0}
-.jv-meters{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px}
-.jv-meter:has(svg){grid-column:1/-1}
-.jv-meter{display:grid;grid-template-columns:1fr auto;gap:5px 10px;align-items:baseline}
-.jv-meter span{font:11px/1 "Cascadia Mono",Consolas,monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.jv-meter b{font:600 12px/1 "Cascadia Mono",Consolas,monospace;color:var(--text);font-variant-numeric:tabular-nums}
-.jv-track{grid-column:1/-1;position:relative;height:6px;border-radius:3px;background:color-mix(in srgb,var(--acc) 12%,transparent);overflow:hidden}
-.jv-track::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--v);border-radius:3px;background:linear-gradient(90deg,color-mix(in srgb,var(--acc) 55%,transparent),var(--acc));box-shadow:0 0 10px var(--acc);transition:width .8s cubic-bezier(.2,.8,.2,1)}
-.jv-meter:has(svg) .jv-track{height:22px;background:color-mix(in srgb,var(--acc) 8%,transparent)}
-.jv-meter:has(svg) .jv-track::before{display:none}
-.jv-track svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--acc);stroke-width:1.2;vector-effect:non-scaling-stroke;filter:drop-shadow(0 0 3px var(--acc))}
-.jv-hot b{color:#ffcf6b}
-.jv-health{display:grid;grid-template-columns:64px 1fr;gap:12px;align-items:center;margin:14px 0 0;padding-top:12px;border-top:1px solid var(--line)}
-.jv-health .jv-meters{grid-template-columns:1fr;gap:6px}
-.jv-health .jv-meter{grid-template-columns:92px 1fr 36px;align-items:center;gap:8px}
-.jv-health .jv-meter span{grid-column:1;grid-row:1;letter-spacing:.04em}
-.jv-health .jv-meter b{grid-column:3;grid-row:1;text-align:right;font-size:11px}
-.jv-health .jv-track{grid-column:2;grid-row:1;height:4px}
-
-.jv-ring{position:relative;width:64px;aspect-ratio:1;display:grid;place-items:center;align-content:center}
-.jv-ring svg{position:absolute;inset:0;transform:rotate(-90deg);fill:none;stroke-width:6}
-.jv-ring .bg{stroke:color-mix(in srgb,var(--acc) 14%,transparent)}
-.jv-ring .fg{stroke:var(--acc);stroke-linecap:round;filter:drop-shadow(0 0 5px var(--acc));transition:stroke-dasharray 1s cubic-bezier(.2,.8,.2,1)}
-.jv-ring.jv-hot .fg{stroke:#ffb13d;filter:drop-shadow(0 0 5px #ffb13d)}
-.jv-ring b{font:600 17px/1 "Cascadia Mono",Consolas,monospace;color:var(--text)}
-.jv-ring small{font-size:11px;color:var(--muted)}
-.jv-ring span{font:8px/1.6 "Cascadia Mono",Consolas,monospace;letter-spacing:.2em;text-transform:uppercase;color:var(--muted)}
-.jv-checks{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:5px 10px;max-height:190px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-.jv-checks li{display:flex;gap:6px;align-items:center;min-width:0;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;animation:jv-fade .35s ease}
-.jv-checks li span{flex:none;width:14px;height:14px;display:grid;place-items:center;border-radius:50%;font-size:9px;color:#06110a;background:#5fe08a;box-shadow:0 0 6px #5fe08a}
-.jv-checks li.bad{color:var(--text)}
-.jv-checks li.bad span{background:#ff3b3b;color:#fff;box-shadow:0 0 6px #ff3b3b}
-.jv-test-passed{color:#5fe08a}
-.jv-now .jv-sum{display:flex;align-items:center;gap:7px;color:var(--text)}
-.jv-pulse{flex:none;width:7px;height:7px;border-radius:50%;background:var(--muted)}
-.jv-pulse-listening,.jv-pulse-thinking,.jv-pulse-speaking{background:var(--acc);box-shadow:0 0 8px var(--acc);animation:jv-blink 1.1s ease-in-out infinite}
-@keyframes jv-blink{50%{opacity:.35}}
-.jv-activity{margin:0 0 10px;padding:8px 10px;border-left:2px solid var(--acc);background:color-mix(in srgb,var(--acc) 8%,transparent);font-size:12px;line-height:1.5}
-.jv-feed{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;max-height:200px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
-.jv-feed li{flex:none;display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding-left:10px;border-left:1px solid var(--line);animation:jv-fade .35s ease}
-.jv-feed li:first-child{border-left-color:var(--acc)}
-.jv-feed b{font:600 11px/1.4 "Cascadia Mono",Consolas,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--acc)}
-.jv-feed time{font:10px/1.4 "Cascadia Mono",Consolas,monospace;color:var(--muted)}
-.jv-feed span{grid-column:1/-1;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.jv-test-failed{color:#ff6b6b}
-
-.jv-hot .jv-track::before{background:linear-gradient(90deg,#ff9a3d,#ffcf6b);box-shadow:0 0 10px #ffb13d}
-.jv-mini{display:flex;flex-direction:column;gap:3px;width:42px}
-.jv-mini i{font:600 9px/1 "Cascadia Mono",Consolas,monospace;font-style:normal;letter-spacing:.12em;color:var(--muted)}
-.jv-mini b{position:relative;height:4px;border-radius:2px;background:color-mix(in srgb,var(--acc) 14%,transparent);overflow:hidden}
-.jv-mini b::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--v);background:var(--acc);box-shadow:0 0 6px var(--acc);transition:width .8s ease}
-.jv-hot.jv-mini b::before{background:#ffb13d}
-@keyframes jv-fade{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
-.jv-folded{padding:10px 14px}
-.jv-folded:hover{box-shadow:0 10px 40px rgba(0,0,0,.45),0 0 0 1px color-mix(in srgb,var(--acc) 40%,transparent)}
+.jv-panel .jv-fold + *{margin-top:12px}
+.jv-folded{align-self:start!important;padding:10px 14px}
 .r1{animation:jv-rot 120s linear infinite}
 .r2{animation:jv-rot 40s linear infinite reverse}
 .r3{animation:jv-rot 70s linear infinite}
