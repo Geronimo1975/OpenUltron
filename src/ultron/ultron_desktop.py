@@ -764,7 +764,7 @@ class Ears:
             language=_stt_language(),
             beam_size=5,
             vad_filter=True,
-            initial_prompt=_STT_HINTS if _stt_language() == "en" else "Ultron",
+            initial_prompt=_STT_HINTS,
             hotwords=os.environ.get("ULTRON_STT_HOTWORDS", "").strip() or None,
         )
         text = " ".join(seg.text for seg in segs).strip()
