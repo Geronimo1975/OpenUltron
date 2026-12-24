@@ -18,6 +18,7 @@ import logging
 import os
 import queue
 import re
+import sys
 import threading
 import time
 from typing import Any
@@ -75,6 +76,12 @@ done "2 plus 3 is 5."
 Never close, delete or change anything the request didn't ask for.
 Never type passwords, PINs or card numbers. If you can't do it, say why, then done."""
 
+_MAC = sys.platform == "darwin"
+if _MAC:
+    PROMPT = PROMPT.replace("Windows PC", "Mac").replace(
+        "enter, ctrl+t, alt+tab, pagedown", "enter, cmd+t, cmd+c, pagedown"
+    )
+
 _CMD = re.compile(
     r"^(?P<cmd>open|click|point|type|press|scroll|wait|say|done)\b\s*(?P<rest>.*)$",
     re.I | re.S,
@@ -121,7 +128,7 @@ def parse(line: str) -> tuple[str, dict[str, Any]] | None:
     return None
 
 
-# -- stop switches (Windows) ---------------------------------------------------------
+# -- stop switches -------------------------------------------------------------------
 
 
 class _Stop:
@@ -135,13 +142,11 @@ class _Stop:
         threading.Thread(target=self._watch, daemon=True, name="pilot-esc").start()
 
     def _watch(self) -> None:
-        user32 = ctypes.windll.user32
         presses: list[float] = []
         was_down = False
         user32.GetAsyncKeyState(0x1B)  # forget a press from before this run
         while not self._done.is_set():
-            # Held now, or tapped since the last look: a busy PC can miss a quick tap.
-            down = bool(user32.GetAsyncKeyState(0x1B) & 0x8001)
+            down = _esc_down()
             if down and not was_down and time.time() > self.quiet_until:
                 presses = [t for t in presses if time.time() - t < 1.0] + [time.time()]
                 if len(presses) >= 2:
@@ -163,7 +168,19 @@ class _Stop:
         self._done.set()
 
 
+def _esc_down() -> bool:
+    if _MAC:
+        from ultron.server.mac_desktop import esc_down
+
+        return esc_down()
+    return bool(ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8000)
+
+
 def _cursor_pos() -> tuple[int, int]:
+    if _MAC:
+        from ultron.server.mac_desktop import _pointer
+
+        return _pointer()
     pt = (ctypes.c_long * 2)()
     ctypes.windll.user32.GetCursorPos(pt)
     return pt[0], pt[1]
@@ -401,7 +418,9 @@ def run(conv: str, said: str, run_tool=None):  # noqa: ANN001, PLR0912, PLR0915 
     STATE.update(step=0, since=time.time(), took=0.0)
     desktop_control.HALT = lambda: bool(stop.why)  # Esc also ends a long typing
     desktop_control.GLIDE = True  # the pointer flies to each target, so you see it move
-    if hasattr(desktop_control, "CURSOR"):  # the floating cursor starts at the pointer
+    # The floating cursor starts at the pointer. ponytail: not on a Mac, where only a
+    # process's main thread may draw and the server's is busy; the real pointer flies.
+    if hasattr(desktop_control, "CURSOR") and not _MAC:
         from ultron import pilot_cursor
 
         x, y = _cursor_pos()

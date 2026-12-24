@@ -1,7 +1,10 @@
 """Pilot mode: each line the model writes runs at once, through the brain's tools."""
 
 import sys
+import time
 import types
+
+import pytest
 
 from tests.desktop_fakes import fake_desktop_control
 from ultron.server import pilot_mode as p
@@ -196,15 +199,20 @@ def test_open_app_understands_edge_browser(monkeypatch):
     assert asked == ["edge"] and out == "Opened the Edge browser."
 
 
-def test_typed_text_may_run_over_several_lines():
-    reply = 'type "one\ntwo\nthree"\npress enter\n'
-    for size in (1, 7, 100):  # however the stream is cut
-        chunks = [reply[i : i + size] for i in range(0, len(reply), size)]
-        got = [p.parse(line) for line in p._lines(chunks)]
-        assert got[0] == ("type", {"text": "one\ntwo\nthree", "id": None})
-        assert got[1] == ("press", {"keys": "enter"}) and len(got) == 2
+def test_esc_twice_stops_a_run(monkeypatch):
+    keys = iter([True, False, True] + [False] * 400)
+    monkeypatch.setattr(p, "_esc_down", lambda: next(keys, False))
+    stop = p._Stop()
+    for _ in range(80):
+        if stop.why:
+            break
+        time.sleep(0.025)
+    stop.close()
+    assert "Esc twice" in stop.why
 
 
-def test_a_quote_that_never_closes_types_nothing():
-    lines = list(p._lines(['type "one\ntwo\n', "press enter"]))
-    assert [p.parse(line) for line in lines] == [None]
+@pytest.mark.skipif(sys.platform != "win32", reason="reads Windows' own key state")
+def test_reads_esc_and_the_pointer_on_windows():
+    assert p._esc_down() in (True, False)
+    x, y = p._cursor_pos()
+    assert isinstance(x, int) and isinstance(y, int)

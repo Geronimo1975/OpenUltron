@@ -1281,7 +1281,7 @@ class Widget:
                 log.exception("Orb rendering failed")
 
         threading.Thread(target=render, daemon=True, name="ultron-orb").start()
-        if IS_WIN:  # Pilot (and its pill) is Windows-only for now
+        if IS_WIN or IS_MAC:  # Pilot (and its pill) isn't on Linux yet
             self._pill_init(tk, sw)
         self.menu = tk.Menu(self.win, tearoff=0)
         self.menu.add_command(label="Open Ultron", command=open_hud)
@@ -1307,7 +1307,10 @@ class Widget:
         w, h = round(pilot_pill.W * self.pill_k), round(pilot_pill.H * self.pill_k)
         self.pill = tk.Toplevel(self.root)
         self.pill.overrideredirect(True)
-        self.pill.attributes("-topmost", True, "-transparentcolor", self.KEY)
+        see_through = (
+            ("-transparent", True) if IS_MAC else ("-transparentcolor", self.KEY)
+        )
+        self.pill.attributes("-topmost", True, *see_through)
         self.pill.configure(bg=self.KEY)
         self.pill_label = tk.Label(self.pill, bg=self.KEY, bd=0, highlightthickness=0)
         self.pill_label.pack()
@@ -1316,14 +1319,20 @@ class Widget:
         self.pill_shown = False
         self.pill_last: tuple = ()
         self.pill.update_idletasks()
+        if IS_MAC:
+            import AppKit
+
+            self.mac_pill = _mac_view(self.pill, "Ultron Pilot", w, h)
+            for win in AppKit.NSApp.windows():
+                if win.title() == "Ultron Pilot":
+                    win.setIgnoresMouseEvents_(True)
+            return
         user32 = ctypes.windll.user32
         hwnd = user32.GetParent(self.pill.winfo_id())
         ex = user32.GetWindowLongW(hwnd, -20)  # GWL_EXSTYLE: layered, click-through
         user32.SetWindowLongW(hwnd, -20, ex | 0x80000 | 0x20)
 
     def _pill_frame(self) -> None:
-        from PIL import ImageTk
-
         from ultron import pilot_pill
 
         status, info = self.app.pilot, self.app.pilot_info
@@ -1342,8 +1351,11 @@ class Widget:
         self.pill_last = frame
         self.pill.attributes("-topmost", True)
         img = pilot_pill.render(status, info["step"], secs, self.tick, self.pill_k)
-        self.pill_img = ImageTk.PhotoImage(img)  # kept: Tk drops unreferenced images
-        self.pill_label.configure(image=self.pill_img)
+        self.pill_img = _photo(img)  # kept: Tk drops unreferenced images
+        if IS_MAC:
+            self.mac_pill.setImage_(self.pill_img)
+        else:
+            self.pill_label.configure(image=self.pill_img)
 
     def _down(self, e):
         self.press = [e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y(), False]
@@ -1367,9 +1379,9 @@ class Widget:
         if self.app.done:
             self.root.destroy()
             return
-        if IS_WIN:
+        if IS_WIN or IS_MAC:
             self._pill_frame()
-        elif IS_MAC:
+        if IS_MAC:
             self.app.sync_tray()
         state = self.app.state or "starting"
         visible = self.app.s.get("widget", True)
